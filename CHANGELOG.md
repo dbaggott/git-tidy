@@ -52,6 +52,7 @@
 ## 0.1.2
 
 - Prints usage when run outside a git repository.
+- The bash version error points macOS users at `brew install bash`.
 - Interactive mode no longer prompts before non-destructive steps.
 
 ## 0.1.1

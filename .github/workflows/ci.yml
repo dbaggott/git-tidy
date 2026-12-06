@@ -14,9 +14,9 @@ jobs:
         run: make test
       - name: CHANGELOG.md's newest section is the script's VERSION
         run: |
-          version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' git-tidy)"
+          version="$(grep -E '^VERSION=' git-tidy | head -1 | cut -d'"' -f2)"
           newest="$(sed -n 's/^## //p' CHANGELOG.md | head -1)"
-          [ "$newest" = "$version" ] || {
+          [ -n "$version" ] && [ "$newest" = "$version" ] || {
             echo "::error::CHANGELOG.md's newest section is '$newest'; git-tidy's VERSION is '$version'"
             exit 1
           }
@@ -32,6 +32,33 @@ jobs:
         run: /bin/bash --version | grep -F 'version 3.2'
       - name: Run tests under bash 3.2
         run: TIDY_BASH=/bin/bash bash test/run.sh
+
+  # CLAUDE.md's release rule: a PR that changes what ships bumps VERSION=,
+  # and a bumped version has no release yet.
+  version-bump:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: User-facing changes bump VERSION= to an unreleased version
+        env:
+          BASE: origin/${{ github.base_ref }}
+        run: |
+          version="$(grep -E '^VERSION=' git-tidy | head -1 | cut -d'"' -f2)"
+          base_version="$(git show "$BASE:git-tidy" | grep -E '^VERSION=' | head -1 | cut -d'"' -f2)"
+          if [ "$version" = "$base_version" ]; then
+            changed="$(git diff --name-only "$BASE"...HEAD -- git-tidy install.sh)"
+            if [ -n "$changed" ]; then
+              echo "::error::These ship to users, so VERSION= needs a bump (see CLAUDE.md):"
+              echo "$changed"
+              exit 1
+            fi
+          elif git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::v$version is already released; take the next version above it"
+            exit 1
+          fi
 
   smoke:
     runs-on: ubuntu-latest
@@ -52,7 +79,7 @@ jobs:
   # fails, and a skipped check reports SUCCESS to branch protection.
   ci-required:
     if: always()
-    needs: [test, test-bash32, smoke]
+    needs: [test, test-bash32, version-bump, smoke]
     runs-on: ubuntu-latest
     steps:
       - name: Verify every required job succeeded
