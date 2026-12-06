@@ -89,7 +89,8 @@ Upgrade with `git pull && make install`.
 
 ## Releasing
 
-Bump `VERSION=` in the `git-tidy` script and merge to main. CI tags the
+Bump `VERSION=` in the `git-tidy` script, add a matching section at the top
+of [`CHANGELOG.md`](CHANGELOG.md), and merge to main. CI tags the
 commit `v<VERSION>`, publishes a GitHub Release with generated notes, and
 updates the Homebrew tap formula — merging the bump is the whole release.
 

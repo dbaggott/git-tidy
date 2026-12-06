@@ -1,0 +1,63 @@
+# Changelog
+
+## 1.5.0
+
+- When the content check hits a conflict, a merged GitHub PR vouches for a branch whose tip is anywhere in the PR's history, not only its head. A tip that heads an open PR is never vouched for.
+
+## 1.4.0
+
+- The GitHub vouch finds a merged PR by the branch's commit, not its name, so a branch fetched under a name of your own is recognized as merged.
+
+## 1.3.0
+
+- An unreachable remote no longer stops the run, and worktree containers are configurable.
+
+## 1.2.2
+
+- Shorter help around a mission statement; "finished" branches are now called "redundant".
+
+## 1.2.1
+
+- `--self-upgrade` refreshes the owning tap before `brew upgrade`.
+
+## 1.2.0
+
+- Asks GitHub about branches the content probe can't vouch for, so a squash-merged branch the default branch has since rewritten is cleaned up.
+
+## 1.1.1
+
+- `--self-upgrade` goes through `brew` for Homebrew installs.
+
+## 1.1.0
+
+- Narrates each branch's outcome and every reason the sync was skipped. Other worktrees no longer block the sync to the default branch.
+
+## 1.0.0
+
+- Cleans up branches, remote and local, whose work the default branch already contains (merged, squash- or rebase-merged, or never started), driven by config.
+
+## 0.3.0
+
+- Other worktrees no longer block the fast-forward pull of the default branch.
+
+## 0.2.0
+
+- Cleans up detached worktree folders under `.worktree/` and `.worktrees/`.
+- Releases are tagged automatically and published as GitHub Releases, with a pinned installer.
+
+## 0.1.3
+
+- Supports bash 3.2, so macOS's stock bash works.
+
+## 0.1.2
+
+- Prints usage when run outside a git repository.
+- Interactive mode no longer prompts before non-destructive steps.
+
+## 0.1.1
+
+- Fixes the Homebrew formula update on release.
+
+## 0.1.0
+
+- First release.
