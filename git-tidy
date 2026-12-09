@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.1.0"
+VERSION="2.2.0"
 
 print_usage() {
   cat <<'EOF'
@@ -28,7 +28,8 @@ With DIRs:   tidies every repository at or under each DIR, e.g.
 
 Each run: git fetch --all --prune and git worktree prune; remove
 detached folders left under .worktree[s]/; delete redundant branches on
-origin (only ones a local branch tracks, by default), then redundant
+origin (only ones a local branch tracks, by default; skipped when
+origin refuses your pushes), then redundant
 local branches and their worktrees; when nothing is in progress, switch
 to the default branch and ff-only pull; git gc.
 
@@ -42,7 +43,8 @@ when their upstream is gone), worktrees with uncommitted changes, and
 folders holding unsaved files.
 
 Options:
-  -i, --interactive   Ask y/N before each destructive action.
+  -i, --interactive   Ask before each destructive action. A section
+                      with several asks all / none / each first.
       --offline       Skip the network: no fetch, no remote deletions,
                       no pull. Local cleanup runs against the
                       last-fetched state.

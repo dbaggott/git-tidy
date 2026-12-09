@@ -1140,6 +1140,14 @@ assert_not "all deletes the worktree's branch" quiet git -C "$loc" show-ref --ve
 assert_not "all deletes the plain branch" quiet git -C "$loc" show-ref --verify refs/heads/loc-plain
 assert "the unclean worktree stays" test -f "$loc/.worktrees/loc-dirty/unsaved.txt"
 
+# none on local branches prints nothing per branch: no empty headers.
+git -C "$loc" branch -q loc-none-a "origin/$branch"
+git -C "$loc" branch -q loc-none-b "origin/$branch"
+out_loc="$(tidy_at_terminal "$loc" "n" -i)"
+assert "none on local branches says so once" quiet grep "^  skipped all 2$" <<<"$out_loc"
+assert_not "none on local branches prints no branch header" quiet grep "^  loc-none-a:" <<<"$out_loc"
+assert "none keeps the local branches" quiet git -C "$loc" show-ref --verify refs/heads/loc-none-a
+
 # Detached folders: listed without the one holding unsaved work.
 mkdir -p "$loc/.worktrees/gone-a" "$loc/.worktrees/gone-b" "$loc/.worktrees/gone-c"
 echo unsaved > "$loc/.worktrees/gone-c/notes.txt"
