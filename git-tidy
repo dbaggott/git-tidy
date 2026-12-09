@@ -1023,12 +1023,12 @@ if [[ -n "$merge_target" ]]; then
     heading "no redundant local branches"
   else
     heading "cleaning ${#redundant_local[@]} redundant local branch(es)"
-    # Plan every branch before acting on any: the batch question lists
-    # only branches that would be asked about. Each gets the worktree it is
-    # checked out in, if any, and how that worktree is placed: main (the
-    # main checkout, switched to the default branch so the branch can go),
-    # secondary (a worktree removed with it), keep (a keep gate holds it
-    # back), plain (no worktree), or a reason it is skipped.
+    # Plan every branch before acting on any, so the batch question lists
+    # only branches that would be asked about. A branch's plan is main
+    # (checked out in the main checkout, which switches to the default
+    # branch so the branch can go), secondary (checked out in a worktree
+    # removed with it), plain (checked out nowhere), keep-branch or
+    # keep-worktree (a keep gate holds it back), or why it is skipped.
     local_wt=()
     local_plan=()
     to_ask=()
@@ -1052,8 +1052,7 @@ if [[ -n "$merge_target" ]]; then
             to_ask_item="$branch (switches $wt to $default_branch)"
           fi
         elif [[ "$worktree_decision" == "keep" ]]; then
-          # Under keep the branch stays checked out there, so there is
-          # nothing further to do for it either.
+          # The worktree stays, and with it the branch checked out there.
           plan="keep-worktree"
         elif [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
           plan="secondary-current"
@@ -1089,6 +1088,7 @@ if [[ -n "$merge_target" ]]; then
       branch_announced=0
       summary_prefix="$branch: "
       case "${local_plan[$i]}" in
+        plain) ;;
         keep-branch)
           kept_branches=$((kept_branches + 1))
           continue
