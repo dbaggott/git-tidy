@@ -6,6 +6,13 @@
 # (e.g. TIDY_BASH=/bin/bash exercises macOS's stock 3.2).
 set -euo pipefail
 
+# Hermetic git: the developer's global and system config (identity,
+# init.defaultBranch, tidy.*, color.*) must not decide what passes, or a
+# suite green on one machine fails on a clean CI runner.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+export GIT_AUTHOR_NAME=tidy-test GIT_AUTHOR_EMAIL=tidy-test@example.invalid
+export GIT_COMMITTER_NAME=tidy-test GIT_COMMITTER_EMAIL=tidy-test@example.invalid
+
 tidy_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TIDY_BASH="${TIDY_BASH:-bash}"
 
@@ -840,7 +847,7 @@ ln -s "../Cellar/git-tidy/9.9.9/bin/git-tidy" "$sandbox/homebrew/bin/git-tidy"
 # A tap clone one commit behind its origin: --self-upgrade must pull it
 # before upgrading, or a release published after brew's last auto-update
 # is invisible.
-git init -q --bare "$sandbox/tap-origin.git"
+git init -q --bare -b main "$sandbox/tap-origin.git"
 tap_seed="$sandbox/tap-seed"
 git clone -q "$sandbox/tap-origin.git" "$tap_seed" 2>/dev/null
 git -C "$tap_seed" config user.email tidy-test@example.invalid
