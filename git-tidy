@@ -485,7 +485,10 @@ should_act() {
 # argument after $1) and ask once whether to act on all, none, or each;
 # $1 is the verb, e.g. "delete". Sets batch_answer for should_act. With
 # fewer than two items there is nothing to batch, and each is asked
-# about on its own. Declining is the default, as in should_act.
+# about on its own. Declining is the default, as in should_act, and so is
+# what no answer at all (end of input, no terminal) means; anything else
+# is asked again, so a reflexive y from the y/N questions isn't taken as
+# none.
 ask_batch() {
   local verb="$1" item answer
   shift
@@ -494,15 +497,18 @@ ask_batch() {
   for item in "$@"; do
     echo "    $item"
   done
-  read -r -p "  $verb all $#? [a]ll / [n]one / [e]ach [n] " answer </dev/tty
-  case "$answer" in
-    [Aa]|[Aa][Ll][Ll]) batch_answer="all" ;;
-    [Ee]|[Ee][Aa][Cc][Hh]) ;;
-    *)
-      batch_answer="none"
-      echo "  skipped all $#"
-      ;;
-  esac
+  while true; do
+    read -r -p "  $verb all $#? [a]ll / [n]one / [e]ach [n] " answer </dev/tty || answer=""
+    case "$answer" in
+      [Aa]|[Aa][Ll][Ll]) batch_answer="all"; return 0 ;;
+      [Ee]|[Ee][Aa][Cc][Hh]) return 0 ;;
+      ""|[Nn]|[Nn][Oo][Nn][Ee])
+        batch_answer="none"
+        echo "  skipped all $#"
+        return 0
+        ;;
+    esac
+  done
 }
 
 # Report an item left as it was: $1 is the line. Silent when the batch
@@ -695,21 +701,18 @@ if (( ${#detached_dirs[@]} > 0 )); then
     done
   else
     heading "cleaning ${#detached_dirs[@]} detached worktree folder(s)"
-    # Find unsaved work up front, so the batch question lists only the
-    # folders it would remove.
-    detached_unsaved=()
-    removable_dirs=()
-    for dir in "${detached_dirs[@]}"; do
-      unsaved="$(first_unsaved_file "$dir")"
-      detached_unsaved+=("$unsaved")
-      [[ -n "$unsaved" ]] || removable_dirs+=("$dir")
-    done
     if [[ "$detached_decision" == "prompt" ]]; then
+      # The batch question lists only folders without unsaved work. Each
+      # is checked again just before removal: files can be saved into it
+      # while the questions wait.
+      removable_dirs=()
+      for dir in "${detached_dirs[@]}"; do
+        [[ -n "$(first_unsaved_file "$dir")" ]] || removable_dirs+=("$dir")
+      done
       ask_batch "remove" ${removable_dirs[@]+"${removable_dirs[@]}"}
     fi
-    for i in "${!detached_dirs[@]}"; do
-      dir="${detached_dirs[$i]}"
-      unsaved="${detached_unsaved[$i]}"
+    for dir in "${detached_dirs[@]}"; do
+      unsaved="$(first_unsaved_file "$dir")"
       if [[ "$unsaved" == "$dir" ]]; then
         attention "  skipped $dir (not fully readable)"
         continue
@@ -922,11 +925,18 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   if [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
     heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
   elif (( ${#redundant_remote[@]} > 0 )) \
-       && ! err="$(GIT_TERMINAL_PROMPT=0 git push --dry-run origin ":refs/heads/${redundant_remote[0]}" 2>&1)"; then
+       && ! err="$(git push --dry-run origin ":refs/heads/${redundant_remote[0]}" 2>&1)"; then
     # Asked before anything is offered: on a clone of someone else's
     # repository every delete would be refused, after a question each.
-    # A dry run still connects and authenticates for a push.
-    heading "skipping ${#redundant_remote[@]} redundant remote branch(es) (cannot push to origin: ${err//$'\n'/ })"
+    # A dry run still connects and authenticates for a push. A refusal
+    # is expected there; any other failure (an expired token, the
+    # network) is worth a look.
+    line="==> skipping ${#redundant_remote[@]} redundant remote branch(es) (cannot push to origin: ${err//$'\n'/ })"
+    if grep -qiE 'denied|403' <<<"$err"; then
+      heading "${line#==> }"
+    else
+      attention "$line"
+    fi
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     if [[ "$remote_decision" == "prompt" ]]; then
@@ -1061,7 +1071,13 @@ if [[ -n "$merge_target" ]]; then
         else
           plan="secondary"
           [[ "$worktree_decision" == "prompt" || "$local_decision" == "prompt" ]] && ask=1
-          to_ask_item="$branch (worktree $wt)"
+          # Name the worktree only when its removal is asked about too:
+          # otherwise its decision removes it whatever the answer.
+          if [[ "$worktree_decision" == "prompt" ]]; then
+            to_ask_item="$branch (worktree $wt)"
+          else
+            to_ask_item="$branch"
+          fi
         fi
       elif [[ "$local_decision" == "keep" ]]; then
         plan="keep-branch"
@@ -1106,6 +1122,12 @@ if [[ -n "$merge_target" ]]; then
           announce_unless_declined "$local_decision" "$branch"
           if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
             declined "    skipped"
+            continue
+          fi
+          # Checked again: edits made while the questions waited would
+          # otherwise be carried across by the switch.
+          if [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
+            attention "    skipped (checked out at $wt; tracked files have uncommitted changes)"
             continue
           fi
           if err="$(git -C "$wt" switch --quiet "$default_branch" 2>&1)"; then

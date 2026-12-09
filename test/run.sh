@@ -1048,15 +1048,17 @@ assert "remote cleanup skipped with unreachable origin" \
 assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (origin not fetched this run)"
 
 # --- no push access to origin: remote cleanup is skipped, not attempted ------
-# A push URL that cannot be pushed to stands in for a clone of someone
-# else's repository: fetch works, every push is refused.
+# A push URL whose server refuses with a permission error stands in for a
+# clone of someone else's repository: fetch works, every push is refused.
 git init -q --bare "$sandbox/acc-origin.git"
 git -C "$dev" push -q "$sandbox/acc-origin.git" "refs/heads/$branch:refs/heads/$branch" \
   "refs/heads/$branch:refs/heads/acc-one" "refs/heads/$branch:refs/heads/acc-two"
 acc="$sandbox/acc"
 git clone -q "$sandbox/acc-origin.git" "$acc" 2>/dev/null
 git -C "$acc" config tidy.remote.branchScope all
-git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
+git -C "$acc" config protocol.ext.allow always
+git -C "$acc" config remote.origin.pushurl \
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acc.git% denied.'% >&2;% exit% 1"
 git -C "$acc" branch -q acc-local "origin/$branch"
 acc_status=0
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || acc_status=$?
@@ -1069,6 +1071,13 @@ remote_heads="$(git ls-remote --heads "$sandbox/acc-origin.git")"
 assert "remote branches kept without push access" quiet grep "refs/heads/acc-two$" <<<"$remote_heads"
 assert_not "local cleanup still ran without push access" \
   quiet git -C "$acc" show-ref --verify refs/heads/acc-local
+
+# Any other push failure (an expired token, the network) needs a look.
+git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
+assert "remote cleanup skipped when origin cannot be pushed to" \
+  quiet grep "skipping 2 redundant remote branch(es) (cannot push to origin: " <<<"$out_acc"
+assert "  … printed as attention" printed_as attention "skipping 2 redundant remote branch"
 
 # --- several questions in a section: all / none / each first ---------------
 # Runs on a pseudo-terminal; answers are typed in order, one per question.
@@ -1147,6 +1156,20 @@ out_loc="$(tidy_at_terminal "$loc" "n" -i)"
 assert "none on local branches says so once" quiet grep "^  skipped all 2$" <<<"$out_loc"
 assert_not "none on local branches prints no branch header" quiet grep "^  loc-none-a:" <<<"$out_loc"
 assert "none keeps the local branches" quiet git -C "$loc" show-ref --verify refs/heads/loc-none-a
+
+# A worktree removed by its own delete decision is not named in the list.
+git -C "$loc" worktree add -q "$loc/.worktrees/loc-wt2" -b loc-wt2 "origin/$branch"
+out_loc="$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=tidy.local.branches GIT_CONFIG_VALUE_0=prompt \
+             GIT_CONFIG_KEY_1=tidy.local.worktrees GIT_CONFIG_VALUE_1=delete \
+             tidy_at_terminal "$loc" "n")"
+assert "the list names no worktree its decision removes anyway" quiet grep "^    loc-wt2$" <<<"$out_loc"
+
+# A y at the batch question is asked again, not taken as none.
+git -C "$loc" branch -q loc-y-a "origin/$branch"
+out_loc="$(tidy_at_terminal "$loc" "y,a" -i)"
+assert "an unrecognized batch answer is asked again" \
+  test "$(grep -c "clean up all .*\[a\]ll" <<<"$out_loc")" -eq 2
+assert_not "the answer asked again is taken" quiet git -C "$loc" show-ref --verify refs/heads/loc-y-a
 
 # Detached folders: listed without the one holding unsaved work.
 mkdir -p "$loc/.worktrees/gone-a" "$loc/.worktrees/gone-b" "$loc/.worktrees/gone-c"
