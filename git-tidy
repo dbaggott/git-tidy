@@ -496,8 +496,17 @@ ask_batch() {
   case "$answer" in
     [Aa]|[Aa][Ll][Ll]) batch_answer="all" ;;
     [Ee]|[Ee][Aa][Cc][Hh]) ;;
-    *) batch_answer="none" ;;
+    *)
+      batch_answer="none"
+      echo "  skipped all $#"
+      ;;
   esac
+}
+
+# Report an item left as it was: $1 is the line. Silent when the batch
+# answer was none, which has already said so once for all of them.
+declined() {
+  [[ "$batch_answer" == "none" ]] || echo "$1"
 }
 
 current_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
@@ -708,7 +717,7 @@ if (( ${#detached_dirs[@]} > 0 )); then
         continue
       fi
       if ! should_act "$detached_decision" "  remove detached folder $dir?"; then
-        echo "  skipped $dir"
+        declined "  skipped $dir"
         continue
       fi
       if err="$(rm -rf -- "$dir" 2>&1)"; then
@@ -925,7 +934,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
       if ! should_act "$remote_decision" "  delete origin/$name?"; then
-        echo "  skipped origin/$name"
+        declined "  skipped origin/$name"
         continue
       fi
       # Lease-protected delete: branch_redundant judged the branch as of
@@ -965,6 +974,12 @@ announce_branch() {
     echo "  $1:"
     branch_announced=1
   fi
+}
+
+# announce_branch before asking about the branch under decision $1, unless
+# a batch answer of none declines it unasked: nothing then prints for it.
+announce_unless_declined() {
+  [[ "$1" == "prompt" && "$batch_answer" == "none" ]] || announce_branch "$2"
 }
 
 # --- redundant local branches and their worktrees -------------------------------
@@ -1086,9 +1101,9 @@ if [[ -n "$merge_target" ]]; then
           continue
           ;;
         main)
-          announce_branch "$branch"
+          announce_unless_declined "$local_decision" "$branch"
           if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
-            echo "    skipped"
+            declined "    skipped"
             continue
           fi
           if err="$(git -C "$wt" switch --quiet "$default_branch" 2>&1)"; then
@@ -1119,9 +1134,9 @@ if [[ -n "$merge_target" ]]; then
           ;;
         secondary)
           # Remove the worktree (its own decision), then the branch.
-          announce_branch "$branch"
+          announce_unless_declined "$worktree_decision" "$branch"
           if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
-            echo "    skipped (worktree kept)"
+            declined "    skipped (worktree kept)"
             continue
           fi
           if err="$(git worktree remove "$wt" 2>&1)"; then
@@ -1137,9 +1152,9 @@ if [[ -n "$merge_target" ]]; then
         kept_branches=$((kept_branches + 1))
         continue
       fi
-      announce_branch "$branch"
+      announce_unless_declined "$local_decision" "$branch"
       if ! should_act "$local_decision" "    delete branch $branch?"; then
-        echo "    skipped"
+        declined "    skipped"
         continue
       fi
       if err="$(git branch -D "$branch" 2>&1)"; then
