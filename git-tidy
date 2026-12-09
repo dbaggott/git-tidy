@@ -29,9 +29,9 @@ With DIRs:   tidies every repository at or under each DIR, e.g.
 Each run: git fetch --all --prune and git worktree prune; remove
 detached folders left under .worktree[s]/; delete redundant branches on
 origin (only ones a local branch tracks, by default; skipped when
-origin refuses your pushes), then redundant
-local branches and their worktrees; when nothing is in progress, switch
-to the default branch and ff-only pull; git gc.
+origin refuses your pushes), then redundant local branches and their
+worktrees; when nothing is in progress, switch to the default branch
+and ff-only pull; git gc.
 
 A branch is redundant when deleting it loses nothing: every change it
 carries is already on origin/<default-branch> — merged, squash- or
