@@ -534,8 +534,8 @@ assert "multi-DIR tidy visits each repo once" \
   test "$(grep -cE "^### $multi/(a|b)\$" <<<"$out_multi")" -eq 2
 assert "multi-DIR summary counts repos needing attention" \
   quiet grep -F "needs attention in 1 of 2 repositories" <<<"$out_multi"
-assert "multi-DIR summary names the repo and its item" \
-  quiet grep -A1 -xF "$multi/b" <<<"$out_multi"
+assert "multi-DIR summary lists the repo's item under it" \
+  quiet grep "abandoned (unsaved work" < <(sed -n "/^==> needs attention/,\$p" <<<"$out_multi" | grep -A2 -xF "$multi/b")
 assert "multi-DIR summary repeats the unsaved-work line" \
   test "$(grep -c "skipped .*abandoned (unsaved work, e.g. draft.txt)" <<<"$out_multi")" -eq 2
 assert "multi-DIR summary names the branch an indented line sits under" \
@@ -546,6 +546,8 @@ out_missing="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/a" "$sandbox/nope" 2>&1
 assert "a missing DIR fails the run" test "$missing_status" -eq 1
 assert "a missing DIR is named" quiet grep -F "no such directory: $sandbox/nope" <<<"$out_missing"
 assert "the other DIRs still run" quiet grep -xF "### $multi/a" <<<"$out_missing"
+assert "a missing DIR is in the closing summary" \
+  quiet grep -xF "no such directory: $sandbox/nope" <<<"$out_missing"
 
 # --- color: color.tidy=always colors attention yellow even when piped --------
 out_color="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.tidy GIT_CONFIG_VALUE_0=always \
@@ -595,6 +597,9 @@ assert "branch with unique work kept in remote-less repo" \
   quiet git -C "$solo" show-ref --verify refs/heads/active
 assert "sync skip reported without origin" \
   quiet grep "skipping sync to main (cannot compare HEAD to origin/main)" <<<"$out_solo"
+out_solo_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$solo" 2>&1)" || true
+assert "a repo without origin needs no attention for its sync skip" \
+  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_solo_multi"
 
 # --- GitHub PR lookup vouches for conflict-stranded squash-merged branches ---
 ghx="$sandbox/ghx"

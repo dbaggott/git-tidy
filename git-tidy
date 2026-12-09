@@ -6,6 +6,9 @@
 
 set -euo pipefail
 
+# Relative cds below must resolve against the working directory.
+unset CDPATH
+
 VERSION="1.6.0"
 
 print_usage() {
@@ -167,7 +170,8 @@ log_for_summary() {
   if [[ -n "${_GIT_TIDY_ATTENTION_LOG:-}" ]]; then
     local text="$2"
     text="${text#"${text%%[! ]*}"}"
-    printf '%s\t%s%s\n' "$1" "$summary_prefix" "${text#==> }" >>"$_GIT_TIDY_ATTENTION_LOG"
+    text="${text#==> }"
+    printf '%s\t%s%s\n' "$1" "$summary_prefix" "${text//$'\n'/ }" >>"$_GIT_TIDY_ATTENTION_LOG"
   fi
 }
 attention() {
@@ -192,10 +196,12 @@ if (( ${#target_dirs[@]} > 0 )); then
   # repo once. Non-directories are skipped without comment: a glob like
   # ~/git/* routinely matches plain files.
   repos=()
+  missing_targets=()
   seen=$'\n'
   for target in "${target_dirs[@]}"; do
     if [[ ! -e "$target" ]]; then
       echo "git-tidy: no such directory: $target" >&2
+      missing_targets+=("$target")
       status=1
       continue
     fi
@@ -237,10 +243,13 @@ if (( ${#target_dirs[@]} > 0 )); then
 
   repo_noun="repositories"
   (( ${#repos[@]} == 1 )) && repo_noun="repository"
-  if (( ${#summary_repos[@]} == 0 )); then
+  if (( ${#summary_repos[@]} == 0 && ${#missing_targets[@]} == 0 )); then
     heading "nothing needs attention in ${#repos[@]} $repo_noun"
   else
     heading "needs attention in ${#summary_repos[@]} of ${#repos[@]} $repo_noun"
+    for target in ${missing_targets[@]+"${missing_targets[@]}"}; do
+      printf '%sno such directory: %s%s\n' "$sgr_failure" "$target" "$sgr_reset"
+    done
     for i in "${!summary_repos[@]}"; do
       printf '%s%s%s\n' "$sgr_heading" "${summary_repos[$i]}" "$sgr_reset"
       while IFS=$'\t' read -r kind text; do
@@ -273,7 +282,7 @@ decision_for() {
     "") value="delete" ;;
     delete|keep|prompt) ;;
     *)
-      echo "git-tidy: ignoring invalid $key '$value' (expected delete, keep, or prompt)" >&2
+      attention "git-tidy: ignoring invalid $key '$value' (expected delete, keep, or prompt)" >&2
       value="delete"
       ;;
   esac
@@ -498,7 +507,7 @@ if (( ${#detached_dirs[@]} > 0 )); then
       if err="$(rm -rf -- "$dir" 2>&1)"; then
         done_line "  removed $dir"
       else
-        failure "  skipped $dir (rm failed: $err)"
+        failure "  skipped $dir (rm failed: ${err//$'\n'/ })"
       fi
     done
   fi
@@ -650,7 +659,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     "") remote_scope="tracked" ;;
     tracked|all) ;;
     *)
-      echo "git-tidy: ignoring invalid tidy.remote.branchScope '$remote_scope' (expected tracked or all)" >&2
+      attention "git-tidy: ignoring invalid tidy.remote.branchScope '$remote_scope' (expected tracked or all)" >&2
       remote_scope="tracked"
       ;;
   esac
@@ -891,8 +900,9 @@ fi
 # Sync the main checkout to the default branch when nothing is in progress.
 if [[ -n "$default_branch" ]]; then
   in_progress_reason=""
-  # Uncommitted changes and unpushed commits are ordinary work in progress;
-  # any other blocker is something to look at.
+  # Uncommitted changes, unpushed commits and a detached HEAD are ordinary
+  # (work in progress, or a deliberate arrangement); the other blockers are
+  # something to look at.
   sync_blocker_odd=0
 
   # Other worktrees never block the sync: neither switching this checkout
@@ -934,7 +944,10 @@ if [[ -n "$default_branch" ]]; then
       fi
     else
       append_reason "cannot compare HEAD to origin/$default_branch"
-      sync_blocker_odd=1
+      # Expected in a repo with no origin; odd only when origin exists.
+      if git config --get remote.origin.url >/dev/null 2>&1; then
+        sync_blocker_odd=1
+      fi
     fi
   fi
 
