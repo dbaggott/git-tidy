@@ -525,6 +525,8 @@ git clone -q "$sandbox/origin.git" "$multi/b" 2>/dev/null
 echo notes > "$multi/readme.txt"
 mkdir -p "$multi/b/.worktrees/abandoned"
 echo "never committed" > "$multi/b/.worktrees/abandoned/draft.txt"
+git -C "$multi/b" worktree add -q "$multi/b/.worktrees/merged-wt" -b merged-wt
+echo scratch > "$multi/b/.worktrees/merged-wt/scratch.txt"
 multi_status=0
 out_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi"/* "$multi/a" 2>&1)" || multi_status=$?
 assert "multi-DIR tidy exits 0" test "$multi_status" -eq 0
@@ -536,6 +538,8 @@ assert "multi-DIR summary names the repo and its item" \
   quiet grep -A1 -xF "$multi/b" <<<"$out_multi"
 assert "multi-DIR summary repeats the unsaved-work line" \
   test "$(grep -c "skip .*abandoned (unsaved work, e.g. draft.txt)" <<<"$out_multi")" -eq 2
+assert "multi-DIR summary names the branch an indented line sits under" \
+  quiet grep -x "  merged-wt: skip (worktree .*/merged-wt not clean)" <<<"$out_multi"
 
 missing_status=0
 out_missing="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/a" "$sandbox/nope" 2>&1)" || missing_status=$?

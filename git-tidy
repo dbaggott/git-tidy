@@ -158,14 +158,16 @@ fi
 # Every output line goes through one of these, so its color says what kind
 # of line it is. Attention and failure lines are also appended, as
 # "<kind><TAB><text>", to the log a multi-repo parent passes in, which it
-# replays as the closing summary.
+# replays as the closing summary; summary_prefix names the item a line
+# sits under when the line itself does not (a branch's indented actions).
+summary_prefix=""
 heading() { printf '%s==> %s%s\n' "$sgr_heading" "$1" "$sgr_reset"; }
 done_line() { printf '%s%s%s\n' "$sgr_done" "$1" "$sgr_reset"; }
 log_for_summary() {
   if [[ -n "${_GIT_TIDY_ATTENTION_LOG:-}" ]]; then
     local text="$2"
     text="${text#"${text%%[! ]*}"}"
-    printf '%s\t%s\n' "$1" "${text#==> }" >>"$_GIT_TIDY_ATTENTION_LOG"
+    printf '%s\t%s%s\n' "$1" "$summary_prefix" "${text#==> }" >>"$_GIT_TIDY_ATTENTION_LOG"
   fi
 }
 attention() {
@@ -785,6 +787,7 @@ if [[ -n "$merge_target" ]]; then
       branch="${redundant_local[$i]}"
       via="${redundant_local_via[$i]}"
       branch_announced=0
+      summary_prefix="$branch: "
       wt="$(worktree_for "$branch")"
       if [[ -n "$wt" ]]; then
         wt_canon="$(canonical_dir "$wt")" || wt_canon="$wt"
@@ -868,6 +871,7 @@ if [[ -n "$merge_target" ]]; then
         failure "    skip (${err//$'\n'/ })"
       fi
     done
+    summary_prefix=""
     if (( kept_branches > 0 )); then
       echo "  kept $kept_branches branch(es) (tidy.local.branches keep)"
     fi
