@@ -92,7 +92,7 @@ Upgrade with `git pull && make install`.
 
 ### Upgrading
 
-At a terminal, git tidy offers to upgrade when a newer release is out, then runs your command again on the new version. A run never waits on the network for this: the latest release is checked in the background at most once a day, and the next run acts on what it found. Answering no holds off asking until a newer release is out or 30 days pass. It never asks when output isn't a terminal, with `--offline`, or with `git config --global tidy.updateCheck false`. The check's state lives in `${XDG_CACHE_HOME:-~/.cache}/git-tidy/`.
+At a terminal, git tidy offers to upgrade when a newer release is out, then runs your command again on the new version. A run never waits on the network for this: the latest release is checked in the background at most once a day, and the next run acts on what it found. Answering no holds off asking until a newer release is out or 30 days pass. It asks only of a Homebrew or installer install, which an upgrade replaces in place, and never when output isn't a terminal, with `--offline`, or with `git config --global tidy.updateCheck false`. The check's state lives in `${XDG_CACHE_HOME:-~/.cache}/git-tidy/`.
 
 ## Releasing
 

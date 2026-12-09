@@ -1049,12 +1049,15 @@ assert "  … printed as plain" printed_as plain "skipping remote branch cleanup
 
 # --- the upgrade offer ------------------------------------------------------
 # The offer only runs at a terminal, so every test above is offline by
-# construction; these run git-tidy on a pseudo-terminal with the cache and
-# the releases URL pointed into the sandbox. Run outside a repository, a
-# run that gets past the offer ends on "not a git repository".
+# construction; these run an installed copy (one in <prefix>/bin) on a
+# pseudo-terminal with the cache and the releases URL pointed into the
+# sandbox. Run outside a repository, a run that gets past the offer ends on
+# "not a git repository".
 up="$sandbox/upgrade"
-mkdir -p "$up/releases/tag" "$up/notrepo"
+mkdir -p "$up/releases/tag" "$up/notrepo" "$up/local/bin"
 touch "$up/releases/tag/v99.0.0"
+cp "$tidy_dir/git-tidy" "$up/local/bin/git-tidy"
+up_tidy="$up/local/bin/git-tidy"
 up_cache="$up/cache/git-tidy"
 at_terminal() {
   local answer="$1"
@@ -1074,66 +1077,87 @@ wait_for_record() {
 }
 now="$(date +%s)"
 
-out_up="$(at_terminal "" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "" "$TIDY_BASH" "$up_tidy")"
 assert_not "no offer before anything is cached" offered "$out_up"
 assert "first run refreshes the latest release in the background" \
   wait_for_record "$up_cache/latest-release" " 99.0.0$"
 assert "run went on past the offer" quiet grep "not a git repository" <<<"$out_up"
 
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert "newer cached release offered" offered "$out_up"
 assert "offer names both versions" quiet grep "git-tidy 99.0.0 is available (you have " <<<"$out_up"
 assert "declining is recorded" quiet grep " 99.0.0$" "$up_cache/declined-upgrade"
 assert "run went on after declining" quiet grep "not a git repository" <<<"$out_up"
 
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "declined version not offered again" offered "$out_up"
 
 echo "$((now - 31 * 86400)) 99.0.0" >"$up_cache/declined-upgrade"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert "declined version offered again after 30 days" offered "$out_up"
 
 echo "$now 98.0.0" >"$up_cache/declined-upgrade"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert "a release newer than the declined one is offered" offered "$out_up"
 
 rm -f "$up_cache/declined-upgrade"
 out_up="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=tidy.updateCheck GIT_CONFIG_VALUE_0=false \
-            at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+            at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "tidy.updateCheck=false turns the offer off" offered "$out_up"
-out_up="$(cd "$up/notrepo" && XDG_CACHE_HOME="$up/cache" "$TIDY_BASH" "$tidy_dir/git-tidy" 2>&1 </dev/null || true)"
+out_up="$(cd "$up/notrepo" && XDG_CACHE_HOME="$up/cache" "$TIDY_BASH" "$up_tidy" 2>&1 </dev/null || true)"
 assert_not "no offer away from a terminal" offered "$out_up"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy" --offline)"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy" --offline)"
 assert_not "no offer with --offline" offered "$out_up"
 
 echo "$((now - 2 * 86400)) 1.0.0" >"$up_cache/latest-release"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "a stale cache's older version is not offered" offered "$out_up"
 assert "a stale cache is refreshed" wait_for_record "$up_cache/latest-release" " 99.0.0$"
 
-# A multi-DIR run asks once, not again in each repository's run. An
-# unwritable cache keeps the decline from being what stops the second ask.
-mkdir -p "$up/many/a" "$up/many/b"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
+assert_not "no offer to a copy run from a clone" offered "$out_up"
+
+# A multi-DIR run asks once, not again in each repository's run. A
+# directory where the decline record goes keeps the decline from being
+# saved, so it is not what stops the second ask.
+mkdir -p "$up/many/a" "$up/many/b" "$up_cache/declined-upgrade"
 git init -q "$up/many/a"
 git init -q "$up/many/b"
-chmod 555 "$up_cache"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy" "$up/many")"
-chmod 755 "$up_cache"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy" "$up/many")"
+rm -rf "$up_cache/declined-upgrade"
 assert "a multi-DIR run offers once" test "$(grep -c "Upgrade now?" <<<"$out_up")" -eq 1
+
+echo "$((now + 365 * 86400)) 99.0.0" >"$up_cache/declined-upgrade"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
+assert "a decline dated in the future does not hold off asking" offered "$out_up"
+rm -f "$up_cache/declined-upgrade"
 
 # Accepting upgrades, then runs the original command again on the new copy.
 up_cellar="$up/homebrew/Cellar/git-tidy/1.0.0/bin"
 mkdir -p "$up_cellar" "$up/homebrew/bin" "$up/stubbin"
 cp "$tidy_dir/git-tidy" "$up_cellar/git-tidy"
 ln -s "../Cellar/git-tidy/1.0.0/bin/git-tidy" "$up/homebrew/bin/git-tidy"
+# The stub's upgrade writes a copy that reports 99.0.0 and otherwise says
+# how it was run; with BREW_STUB_NOOP set, it upgrades nothing.
 cat > "$up/stubbin/brew" <<STUB
 #!/bin/sh
 if [ "\$1" = upgrade ]; then
   echo "brew-stub: \$*"
-  printf 'echo "rerun as the new copy: \$_GIT_TIDY_SKIP_UPGRADE_OFFER \$*"\n' >"$up_cellar/git-tidy"
+  [ -n "\$BREW_STUB_NOOP" ] && exit 0
+  cat >"$up_cellar/git-tidy" <<'NEW'
+if [ "\$1" = --version ]; then echo "git-tidy 99.0.0"; exit; fi
+echo "rerun as the new copy: \$_GIT_TIDY_SKIP_UPGRADE_OFFER \$*"
+NEW
 fi
 STUB
 chmod +x "$up/stubbin/brew"
+out_up="$(PATH="$up/stubbin:$PATH" BREW_STUB_NOOP=1 \
+            at_terminal "y" "$TIDY_BASH" "$up/homebrew/bin/git-tidy" "$up/notrepo")"
+assert "an upgrade that changed nothing says so" \
+  quiet grep "not 99.0.0; the release may not have reached your install channel yet" <<<"$out_up"
+assert "  … and holds off asking" quiet grep " 99.0.0$" "$up_cache/declined-upgrade"
+assert "  … and the run goes on" quiet grep "no git repositories under: $up/notrepo" <<<"$out_up"
+rm -f "$up_cache/declined-upgrade"
 out_up="$(PATH="$up/stubbin:$PATH" at_terminal "y" "$TIDY_BASH" "$up/homebrew/bin/git-tidy" "$up/notrepo")"
 assert "accepting upgrades through brew" quiet grep "brew-stub: upgrade git-tidy" <<<"$out_up"
 assert "the original command runs again on the new copy, without a second offer" \

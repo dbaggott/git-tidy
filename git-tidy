@@ -76,25 +76,11 @@ EOF
 # installer otherwise. Returns the upgrade's status rather than exec'ing it,
 # so the upgrade offer can run the original command again afterwards.
 self_upgrade() {
+  local tap tap_repo installer
   # A Homebrew-managed copy upgrades through brew: re-running the curl
   # installer would leave a second install in ~/.local/bin, shadowing
-  # or shadowed by this one depending on PATH order. Detect brew by
-  # resolving the running script's own path into the Cellar.
-  local self="${BASH_SOURCE[0]}" hops=0 link self_dir tap tap_repo installer
-  # Follow file symlinks (hop-capped: a symlink cycle must not hang
-  # the flag), then canonicalize the directory — brew's opt/ path
-  # symlinks the directory rather than the file, so following file
-  # symlinks alone would miss it.
-  while [[ -L "$self" ]] && (( hops < 40 )); do
-    link="$(readlink "$self")"
-    [[ "$link" == /* ]] || link="$(dirname "$self")/$link"
-    self="$link"
-    hops=$((hops + 1))
-  done
-  if self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)"; then
-    self="$self_dir/$(basename "$self")"
-  fi
-  if [[ "$self" == */Cellar/git-tidy/* ]]; then
+  # or shadowed by this one depending on PATH order.
+  if homebrew_install; then
     if ! command -v brew >/dev/null 2>&1; then
       echo "git-tidy: this copy is Homebrew-managed but brew is not on PATH; upgrade with: brew upgrade git-tidy" >&2
       return 1
@@ -118,13 +104,45 @@ self_upgrade() {
     brew upgrade git-tidy
     return
   fi
+  local prefix
+  prefix="$(installer_prefix)" || prefix=""
   echo "git-tidy: fetching latest installer..."
   if ! installer="$(curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh)"; then
     echo "git-tidy: could not download the installer" >&2
     return 1
   fi
-  bash -c "$installer"
+  PREFIX="${prefix:-${PREFIX:-}}" bash -c "$installer"
 }
+
+# Whether the running copy is Homebrew's: its own path, resolved, is in
+# the Cellar.
+homebrew_install() {
+  local self="${BASH_SOURCE[0]}" hops=0 link self_dir
+  # Follow file symlinks (hop-capped: a symlink cycle must not hang
+  # the run), then canonicalize the directory — brew's opt/ path
+  # symlinks the directory rather than the file, so following file
+  # symlinks alone would miss it.
+  while [[ -L "$self" ]] && (( hops < 40 )); do
+    link="$(readlink "$self")"
+    [[ "$link" == /* ]] || link="$(dirname "$self")/$link"
+    self="$link"
+    hops=$((hops + 1))
+  done
+  if self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)"; then
+    self="$self_dir/$(basename "$self")"
+  fi
+  [[ "$self" == */Cellar/git-tidy/* ]]
+}
+
+# The install prefix of the running copy when it sits in <prefix>/bin, so
+# the installer replaces this copy rather than adding a second one.
+installer_prefix() {
+  local dir
+  dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)" || return 1
+  [[ "$(basename "$dir")" == bin ]] || return 1
+  dirname "$dir"
+}
+
 
 orig_args=("$@")
 interactive=0
@@ -270,15 +288,20 @@ offer_upgrade() {
     enabled=true
   fi
   [[ "$enabled" == false ]] && return 0
+  # Only an install an upgrade replaces in place: a copy run from a clone
+  # would go on running the old version.
+  homebrew_install || installer_prefix >/dev/null || return 0
+  # A decline that cannot be saved would be asked again every run.
+  mkdir -p "$upgrade_cache_dir" 2>/dev/null && [[ -w "$upgrade_cache_dir" ]] || return 0
 
-  local now record checked_at="" latest="" declined_at="" declined="" answer
+  local now record checked_at="" latest="" declined_at="" declined="" answer installed
   now="$(date +%s)"
   record="$(read_record "$latest_release_file")"
   if [[ -n "$record" ]]; then
     checked_at="${record%% *}"
     latest="${record#* }"
   fi
-  if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 )); then
+  if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 || checked_at > now )); then
     # Ignoring SIGHUP lets the refresh outlive a terminal closed right
     # after the run.
     ( trap '' HUP; refresh_latest_release ) </dev/null >/dev/null 2>&1 &
@@ -289,13 +312,14 @@ offer_upgrade() {
   if [[ -n "$record" ]]; then
     declined_at="${record%% *}"
     declined="${record#* }"
-    if ! version_newer "$latest" "$declined" && (( now - declined_at < 30 * 86400 )); then
+    if ! version_newer "$latest" "$declined" && (( declined_at <= now && now - declined_at < 30 * 86400 )); then
       return 0
     fi
   fi
 
   attention "git-tidy $latest is available (you have $VERSION); changes: https://github.com/dbaggott/git-tidy/blob/main/CHANGELOG.md"
-  read -r -p "Upgrade now? [y/N] " answer || answer=""
+  printf 'Upgrade now? [y/N] '
+  read -r answer || answer=""
   if [[ ! "$answer" =~ ^[Yy]$ ]]; then
     write_record "$declined_upgrade_file" "$now" "$latest"
     return 0
@@ -307,6 +331,14 @@ offer_upgrade() {
   if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
     done_line "git-tidy: upgraded; run git tidy again to use the new version"
     exit 0
+  fi
+  # Homebrew's formula follows a release by a minute or so, and brew
+  # reports an upgrade it had nothing for as success.
+  installed="$("$BASH" "${BASH_SOURCE[0]}" --version 2>/dev/null || true)"
+  if [[ "$installed" != "git-tidy $latest" ]]; then
+    attention "git-tidy: still ${installed#git-tidy }, not $latest; the release may not have reached your install channel yet. Upgrade later with: git tidy --self-upgrade"
+    write_record "$declined_upgrade_file" "$now" "$latest"
+    return 0
   fi
   echo
   _GIT_TIDY_SKIP_UPGRADE_OFFER=1 exec "$BASH" "${BASH_SOURCE[0]}" ${orig_args[@]+"${orig_args[@]}"}
