@@ -224,9 +224,9 @@ is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 # Print "<epoch> <version>" from a record file, or nothing when it is
 # missing or malformed.
 read_record() {
-  local at version
-  read -r at version <"$1" 2>/dev/null || true
-  if [[ "$at" =~ ^[0-9]+$ ]] && is_version "${version:-}"; then
+  local at="" version=""
+  { read -r at version <"$1"; } 2>/dev/null || true
+  if [[ "$at" =~ ^[0-9]+$ ]] && is_version "$version"; then
     echo "$at $version"
   fi
 }
@@ -279,7 +279,9 @@ offer_upgrade() {
     latest="${record#* }"
   fi
   if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 )); then
-    ( refresh_latest_release ) </dev/null >/dev/null 2>&1 &
+    # Ignoring SIGHUP lets the refresh outlive a terminal closed right
+    # after the run.
+    ( trap '' HUP; refresh_latest_release ) </dev/null >/dev/null 2>&1 &
   fi
   [[ -n "$latest" ]] && version_newer "$latest" "$VERSION" || return 0
 

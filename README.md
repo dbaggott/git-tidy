@@ -41,6 +41,7 @@ Each cleanup decision is configurable via `git config` (per repo, or `--global` 
 | `tidy.local.branches` | `delete` (default) \| `keep` \| `prompt` | redundant local branches |
 | `tidy.local.worktrees` | `delete` (default) \| `keep` \| `prompt` | worktrees checked out on a redundant branch |
 | `tidy.local.detachedFolders` | `delete` (default) \| `keep` \| `prompt` | detached folders under the worktree dirs |
+| `tidy.updateCheck` | `true` (default) \| `false` | whether git tidy offers an upgrade when a newer release is out |
 
 `tidy.local.worktreeDirs` is a colon-separated list of directories whose immediate children are treated as worktree folders for the detached-folder cleanup. Relative entries resolve against the main checkout (`.wt`, `worktrees`); absolute entries are used as-is (a centralized `~/worktrees/myrepo`). A configured value replaces the default rather than extending it. Point it only at dedicated worktree containers — anything under these directories that git doesn't list as a worktree is a removal candidate, though folders holding tracked files or unsaved work are never touched.
 
@@ -88,6 +89,10 @@ make install                        # installs to ~/.local/bin
 ```
 
 Upgrade with `git pull && make install`.
+
+### Upgrading
+
+At a terminal, git tidy offers to upgrade when a newer release is out, then runs your command again on the new version. A run never waits on the network for this: the latest release is checked in the background at most once a day, and the next run acts on what it found. Answering no holds off asking until a newer release is out or 30 days pass. It never asks when output isn't a terminal, with `--offline`, or with `git config --global tidy.updateCheck false`. The check's state lives in `${XDG_CACHE_HOME:-~/.cache}/git-tidy/`.
 
 ## Releasing
 
