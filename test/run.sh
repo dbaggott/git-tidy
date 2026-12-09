@@ -8,7 +8,6 @@ set -euo pipefail
 
 tidy_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 TIDY_BASH="${TIDY_BASH:-bash}"
-run_tidy() { "$TIDY_BASH" "$tidy_dir/git-tidy"; }
 
 sandbox="$(mktemp -d "${TMPDIR:-/tmp}/git-tidy-test.XXXXXX")"
 cleanup() {
@@ -18,6 +17,24 @@ cleanup() {
 trap cleanup EXIT
 
 failures=0
+
+# run_tidy keeps the run's attention log (what a multi-DIR summary replays),
+# so printed_as can check the kind of line a run printed, not just its words:
+# attention or failure means it was logged as that kind, plain that it was
+# not logged at all.
+tidy_log="$sandbox/attention.log"
+run_tidy() {
+  : >"$tidy_log"
+  _GIT_TIDY_ATTENTION_LOG="$tidy_log" "$TIDY_BASH" "$tidy_dir/git-tidy" "$@"
+}
+printed_as() {
+  local kind="$1" pattern="$2"
+  if [[ "$kind" == plain ]]; then
+    if grep -q -- "$pattern" "$tidy_log"; then return 1; fi
+  else
+    grep -q -- "^$kind"$'\t'".*$pattern" "$tidy_log"
+  fi
+}
 quiet() { "$@" >/dev/null 2>&1; }
 assert() {
   local desc="$1"
@@ -88,6 +105,7 @@ assert "clean detached folder removed" test ! -e "$repo/.worktrees/wt-clean"
 assert "empty detached folder removed" test ! -e "$repo/.worktrees/empty-dir"
 assert "dirty detached folder kept" test -f "$repo/.worktrees/wt-dirty/notes.txt"
 assert "dirty detached folder reported" quiet grep "skipped .*wt-dirty (unsaved work, e.g. notes.txt)" <<<"$out"
+assert "  … printed as attention" printed_as attention "skipped .*wt-dirty (unsaved work, e.g. notes.txt)"
 assert "registered worktree untouched" quiet git -C "$repo/.worktrees/wt-live" rev-parse --verify HEAD
 assert "folder containing a nested registered worktree untouched" \
   quiet git -C "$repo/.worktrees/nested/inner" rev-parse --verify HEAD
@@ -99,6 +117,7 @@ assert "kept redundant branches summarized" \
 if [[ "$(id -u)" != 0 ]]; then  # root can read through chmod 000
   assert "unreadable folder kept" test -d "$repo/.worktrees/locked"
   assert "unreadable folder reported" quiet grep "skipped .*locked (not fully readable)" <<<"$out"
+  assert "  … printed as attention" printed_as attention "skipped .*locked (not fully readable)"
 fi
 
 # --- invoked from inside a registered worktree (main repo found via common dir)
@@ -150,6 +169,7 @@ out_parked="$( (cd "$sync" && run_tidy) 2>&1 )" || parked_status=$?
 assert "tidy exits 0 on parked branch" test "$parked_status" -eq 0
 assert "unmerged work blocks the switch; the worktree alone does not" \
   quiet grep "skipping sync to $branch (on parked: HEAD has 1 commit(s) not on origin/$branch)" <<<"$out_parked"
+assert "  … printed as plain" printed_as plain "skipping sync to $branch (on parked: HEAD has 1 commit(s) not on origin/$branch)"
 assert "still on parked branch" \
   test "$(git -C "$sync" symbolic-ref --short HEAD)" = parked
 
@@ -258,11 +278,13 @@ assert "live branch kept" quiet git -C "$life" show-ref --verify refs/heads/live
 assert "unpushed branch kept" quiet git -C "$life" show-ref --verify refs/heads/unpushed
 assert "gone-unmerged branch kept" quiet git -C "$life" show-ref --verify refs/heads/gone-unmerged
 assert "gone-unmerged branch reported" quiet grep "kept gone-unmerged (upstream gone)" <<<"$out_life"
+assert "  … printed as attention" printed_as attention "kept gone-unmerged (upstream gone)"
 
 assert "squash-merged worktree removed" test ! -e "$life/.worktrees/swt"
 assert "worktree with unmerged work kept" test -d "$life/.worktrees/live-wt"
 assert "dirty worktree kept" test -f "$life/.worktrees/dirty-wt/precious.txt"
 assert "dirty worktree reported" quiet grep "skipped (worktree .*dirty-wt not clean)" <<<"$out_life"
+assert "  … printed as attention" printed_as attention "skipped (worktree .*dirty-wt not clean)"
 assert "branch narration grouped per branch" quiet grep "^  swt:$" <<<"$out_life"
 swt_block="$(grep -A2 '^  swt:$' <<<"$out_life")"
 assert "worktree removal nests under the branch header" quiet grep "removed worktree" <<<"$swt_block"
@@ -304,8 +326,10 @@ assert "current worktree not removed" test -d "$guard/.worktrees/inside"
 assert "current worktree's branch kept" quiet git -C "$guard" show-ref --verify refs/heads/inside
 assert "current worktree skip reported" \
   quiet grep "skipped (checked out in current worktree" <<<"$out_inside"
+assert "  … printed as plain" printed_as plain "skipped (checked out in current worktree"
 assert "default branch held elsewhere reported as the sync blocker" \
   quiet grep "skipping sync to $branch (on inside: $branch checked out at" <<<"$out_inside"
+assert "  … printed as attention" printed_as attention "skipping sync to $branch (on inside: $branch checked out at"
 
 # Main checkout on a redundant branch with uncommitted tracked changes: the
 # switch-away is blocked, so the branch survives.
@@ -319,6 +343,7 @@ assert "still on the dirty redundant branch" \
   test "$(git -C "$guard" symbolic-ref --short HEAD)" = parked-dirty
 assert "dirty checkout skip reported" \
   quiet grep "skipped (checked out at .*tracked files have uncommitted changes)" <<<"$out_dirty"
+assert "  … printed as attention" printed_as attention "skipped (checked out at .*tracked files have uncommitted changes)"
 
 # Default branch checked out in another worktree: the switch fails, so the
 # redundant branch survives with the failure reported.
@@ -332,6 +357,7 @@ assert "still on the switch-blocked branch" \
   test "$(git -C "$guard" symbolic-ref --short HEAD)" = parked-dirty
 assert "switch failure reported" \
   quiet grep "skipped (cannot switch to $branch" <<<"$out_swfail"
+assert "  … printed as failure" printed_as failure "skipped (cannot switch to $branch"
 
 # A branch that conflicts with the default branch is not redundant: the
 # merge-tree probe must answer "keep", locally and on origin.
@@ -366,6 +392,7 @@ out_gk="$( (cd "$guard" && run_tidy) 2>&1 )" || gk_status=$?
 assert "tidy exits 0 under all-keep config" test "$gk_status" -eq 0
 assert "gone-unmerged still reported under all-keep config" \
   quiet grep "kept gu-keep (upstream gone)" <<<"$out_gk"
+assert "  … printed as attention" printed_as attention "kept gu-keep (upstream gone)"
 
 # keep stays observable for detached folders too: a summary line, and
 # unsaved work is reported whatever the configuration.
@@ -380,6 +407,7 @@ assert "kept detached folders summarized" \
   quiet grep "keeping 2 detached worktree folder(s) (tidy.local.detachedFolders keep)" <<<"$out_dk"
 assert "unsaved work reported under detachedFolders keep" \
   quiet grep "kept .*stale-keep (unsaved work, e.g. wip.txt)" <<<"$out_dk"
+assert "  … printed as attention" printed_as attention "kept .*stale-keep (unsaved work, e.g. wip.txt)"
 assert_not "saved detached folder not flagged under keep" quiet grep "stale-clean" <<<"$out_dk"
 assert "kept detached folder untouched" test -f "$guard/.worktrees/stale-keep/wip.txt"
 
@@ -448,6 +476,7 @@ coll_status=0
 out_coll="$( (cd "$coll" && run_tidy) 2>&1 )" || coll_status=$?
 assert "tidy exits 0 when the ff-pull collides with an untracked file" test "$coll_status" -eq 0
 assert "pull failure reported" quiet grep "pull failed; leaving the checkout as-is" <<<"$out_coll"
+assert "  … printed as failure" printed_as failure "pull failed; leaving the checkout as-is"
 assert "run completes after pull failure" quiet grep "==> done" <<<"$out_coll"
 assert "untracked file preserved" test "$(cat "$coll/scratch.txt")" = local-scratch
 
@@ -549,6 +578,34 @@ assert "the other DIRs still run" quiet grep -xF "### $multi/a" <<<"$out_missing
 assert "a missing DIR is in the closing summary" \
   quiet grep -xF "no such directory: $sandbox/nope" <<<"$out_missing"
 
+# --- no default branch: the skipped cleanup is reported, not silent ----------
+fresh="$sandbox/fresh-tree/fresh"
+git init -q "$fresh"
+fresh_status=0
+out_fresh="$( (cd "$fresh" && run_tidy) 2>&1 )" || fresh_status=$?
+assert "tidy exits 0 in a repo with no commits" test "$fresh_status" -eq 0
+assert "no default branch reported" \
+  quiet grep -F "==> skipping branch cleanup and sync (no default branch:" <<<"$out_fresh"
+out_fresh_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/fresh-tree" 2>&1)" || true
+assert "no default branch lands in the attention summary" \
+  quiet grep -xF "  skipping branch cleanup and sync (no default branch: origin/HEAD is unset and there is no local main or master)" \
+  < <(sed -n "/^==> needs attention/,\$p" <<<"$out_fresh_multi")
+
+# --- an unusual sync blocker lands in the summary; work in progress doesn't -
+held="$sandbox/held-tree/held"
+git clone -q "$sandbox/origin.git" "$held" 2>/dev/null
+git -C "$held" switch -qc parked
+git -C "$held" worktree add -q "$held/.worktrees/default-wt" "$branch"
+out_held="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" 2>&1)" || true
+assert "default branch held elsewhere lands in the attention summary" \
+  quiet grep -x "  skipping sync to $branch (on parked: $branch checked out at .*default-wt)" \
+  < <(sed -n "/^==> needs attention/,\$p" <<<"$out_held")
+git -C "$held" worktree remove "$held/.worktrees/default-wt"
+git -C "$held" commit -q --allow-empty -m wip
+out_wip="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" 2>&1)" || true
+assert "unpushed work in progress needs no attention" \
+  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_wip"
+
 # --- color: color.tidy=always colors attention yellow even when piped --------
 out_color="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.tidy GIT_CONFIG_VALUE_0=always \
   "$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/b" 2>&1)" || true
@@ -574,6 +631,7 @@ out_det="$( (cd "$det" && run_tidy) 2>&1 )" || det_status=$?
 assert "tidy exits 0 on detached HEAD" test "$det_status" -eq 0
 assert "detached HEAD sync skip reported" \
   quiet grep "skipping sync to $branch (detached HEAD)" <<<"$out_det"
+assert "  … printed as plain" printed_as plain "skipping sync to $branch (detached HEAD)"
 assert_not "still detached after tidy" quiet git -C "$det" symbolic-ref -q HEAD
 
 # --- remote-less repo: redundant means contained in the local default branch -
@@ -599,6 +657,7 @@ assert "branch with unique work kept in remote-less repo" \
   quiet git -C "$solo" show-ref --verify refs/heads/active
 assert "sync skip reported without origin" \
   quiet grep "skipping sync to main (cannot compare HEAD to origin/main)" <<<"$out_solo"
+assert "  … printed as plain" printed_as plain "skipping sync to main (cannot compare HEAD to origin/main)"
 out_solo_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$solo" 2>&1)" || true
 assert "a repo without origin needs no attention for its sync skip" \
   quiet grep -F "nothing needs attention in 1 repository" <<<"$out_solo_multi"
@@ -858,6 +917,7 @@ out_dr="$( (cd "$dr" && run_tidy) 2>&1 )" || dr_status=$?
 assert "tidy exits 0 despite a dead remote" test "$dr_status" -eq 0
 assert "fetch failure reported and survived" \
   quiet grep "fetch failed (continuing with the already-fetched state)" <<<"$out_dr"
+assert "  … printed as failure" printed_as failure "fetch failed (continuing with the already-fetched state)"
 assert_not "cleanup still ran after the failed fetch" \
   quiet git -C "$dr" show-ref --verify refs/heads/dr-stale
 assert "run completed after the failed fetch" quiet grep "==> done" <<<"$out_dr"
@@ -909,6 +969,7 @@ assert "saved folder removed from a relative custom dir" test ! -e "$wd/.wt/stal
 assert "unsaved folder kept in a custom dir" test -f "$wd/.wt/precious/wip.txt"
 assert "unsaved folder reported in a custom dir" \
   quiet grep "skipped .*precious (unsaved work, e.g. wip.txt)" <<<"$out_wd"
+assert "  … printed as attention" printed_as attention "skipped .*precious (unsaved work, e.g. wip.txt)"
 assert "saved folder removed from an absolute custom dir" test ! -e "$sandbox/abswt/old"
 assert "default dir not scanned once overridden" test -d "$wd/.worktrees/not-scanned"
 assert "tilde entry resolves against HOME" test ! -e "$sandbox/home/wt-home/tilde-stale"
@@ -946,17 +1007,20 @@ quiet git -C "$off" merge --no-ff -m merge-om off-merged
 git -C "$off" push -q origin "HEAD:$branch"
 git -C "$off" fetch -q origin
 off_status=0
-out_off="$( (cd "$off" && "$TIDY_BASH" "$tidy_dir/git-tidy" --offline) 2>&1 )" || off_status=$?
+out_off="$( (cd "$off" && run_tidy --offline) 2>&1 )" || off_status=$?
 assert "tidy exits 0 offline" test "$off_status" -eq 0
 assert "offline fetch skip narrated" quiet grep -- "skipping fetch (--offline)" <<<"$out_off"
+assert "  … printed as plain" printed_as plain "skipping fetch (--offline)"
 assert_not "redundant local branch cleaned offline" \
   quiet git -C "$off" show-ref --verify refs/heads/off-merged
 assert "remote branch untouched offline" \
   quiet grep "refs/heads/off-merged$" <<<"$(git ls-remote --heads "$sandbox/origin.git")"
 assert "remote cleanup skip narrated offline" \
   quiet grep "skipping remote branch cleanup (origin not fetched this run)" <<<"$out_off"
+assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (origin not fetched this run)"
 assert "pull skip narrated offline" \
   quiet grep "skipping pull (origin not fetched this run)" <<<"$out_off"
+assert "  … printed as plain" printed_as plain "skipping pull (origin not fetched this run)"
 
 # --- unreachable origin: the same gates engage automatically ----------------
 unr="$sandbox/unreach"
@@ -974,6 +1038,7 @@ assert_not "local cleanup still ran with unreachable origin" \
   quiet git -C "$unr" show-ref --verify refs/heads/unr-stale
 assert "remote cleanup skipped with unreachable origin" \
   quiet grep "skipping remote branch cleanup (origin not fetched this run)" <<<"$out_unr"
+assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (origin not fetched this run)"
 
 if (( failures > 0 )); then
   echo "$failures test(s) failed"
