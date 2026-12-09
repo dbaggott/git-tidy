@@ -457,17 +457,46 @@ decision_for() {
   echo "$value"
 }
 
+# The answer to a section's batch question (see ask_batch): all, none, or
+# empty to ask about each item.
+batch_answer=""
+
 # Whether to act on decision $1 (delete | keep | prompt); $2 is the
 # question to ask in prompt mode. 0 = act, 1 = leave as-is.
 should_act() {
   case "$1" in
     keep) return 1 ;;
     prompt)
+      case "$batch_answer" in
+        all) return 0 ;;
+        none) return 1 ;;
+      esac
       local answer
       read -r -p "$2 [y/N] " answer </dev/tty
       [[ "$answer" =~ ^[Yy]$ ]]
       ;;
     *) return 0 ;;
+  esac
+}
+
+# Before a section asks about two or more items, list them (one per
+# argument after $1) and ask once whether to act on all, none, or each;
+# $1 is the verb, e.g. "delete". Sets batch_answer for should_act. With
+# fewer than two items there is nothing to batch, and each is asked
+# about on its own. Declining is the default, as in should_act.
+ask_batch() {
+  local verb="$1" item answer
+  shift
+  batch_answer=""
+  (( $# >= 2 )) || return 0
+  for item in "$@"; do
+    echo "    $item"
+  done
+  read -r -p "  $verb all $#? [a]ll / [n]one / [e]ach [n] " answer </dev/tty
+  case "$answer" in
+    [Aa]|[Aa][Ll][Ll]) batch_answer="all" ;;
+    [Ee]|[Ee][Aa][Cc][Hh]) ;;
+    *) batch_answer="none" ;;
   esac
 }
 
@@ -655,8 +684,21 @@ if (( ${#detached_dirs[@]} > 0 )); then
     done
   else
     heading "cleaning ${#detached_dirs[@]} detached worktree folder(s)"
+    # Find unsaved work up front, so the batch question lists only the
+    # folders it would remove.
+    detached_unsaved=()
+    removable_dirs=()
     for dir in "${detached_dirs[@]}"; do
       unsaved="$(first_unsaved_file "$dir")"
+      detached_unsaved+=("$unsaved")
+      [[ -n "$unsaved" ]] || removable_dirs+=("$dir")
+    done
+    if [[ "$detached_decision" == "prompt" ]]; then
+      ask_batch "remove" ${removable_dirs[@]+"${removable_dirs[@]}"}
+    fi
+    for i in "${!detached_dirs[@]}"; do
+      dir="${detached_dirs[$i]}"
+      unsaved="${detached_unsaved[$i]}"
       if [[ "$unsaved" == "$dir" ]]; then
         attention "  skipped $dir (not fully readable)"
         continue
@@ -675,6 +717,7 @@ if (( ${#detached_dirs[@]} > 0 )); then
         failure "  skipped $dir (rm failed: ${err//$'\n'/ })"
       fi
     done
+    batch_answer=""
   fi
 fi
 
@@ -867,8 +910,17 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
 
   if [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
     heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
+  elif (( ${#redundant_remote[@]} > 0 )) \
+       && ! err="$(GIT_TERMINAL_PROMPT=0 git push --dry-run origin ":refs/heads/${redundant_remote[0]}" 2>&1)"; then
+    # Asked before anything is offered: on a clone of someone else's
+    # repository every delete would be refused, after a question each.
+    # A dry run still connects and authenticates for a push.
+    heading "skipping ${#redundant_remote[@]} redundant remote branch(es) (cannot push to origin: ${err//$'\n'/ })"
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
+    if [[ "$remote_decision" == "prompt" ]]; then
+      ask_batch "delete" "${redundant_remote[@]/#/origin/}"
+    fi
     for i in "${!redundant_remote[@]}"; do
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
@@ -886,6 +938,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
         failure "  skipped origin/$name (push failed: ${err//$'\n'/ })"
       fi
     done
+    batch_answer=""
   fi
 fi
 
@@ -953,6 +1006,61 @@ if [[ -n "$merge_target" ]]; then
     heading "no redundant local branches"
   else
     heading "cleaning ${#redundant_local[@]} redundant local branch(es)"
+    # Plan every branch before acting on any: the batch question lists
+    # only branches that would be asked about. Each gets the worktree it is
+    # checked out in, if any, and how that worktree is placed: main (the
+    # main checkout, switched to the default branch so the branch can go),
+    # secondary (a worktree removed with it), keep (a keep gate holds it
+    # back), plain (no worktree), or a reason it is skipped.
+    local_wt=()
+    local_plan=()
+    to_ask=()
+    for branch in "${redundant_local[@]}"; do
+      wt="$(worktree_for "$branch")"
+      plan="plain"
+      ask=0
+      if [[ -n "$wt" ]]; then
+        wt_canon="$(canonical_dir "$wt")" || wt_canon="$wt"
+        if [[ -n "$main_repo_dir" && "$wt_canon" == "$main_repo_dir" ]]; then
+          # The switch rides on the branch decision since it only exists
+          # to let the delete happen. Untracked files don't block the
+          # switch — git leaves them alone.
+          if [[ "$local_decision" == "keep" ]]; then
+            plan="keep-branch"
+          elif [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
+            plan="main-dirty"
+          else
+            plan="main"
+            [[ "$local_decision" == "prompt" ]] && ask=1
+            to_ask_item="$branch (switches $wt to $default_branch)"
+          fi
+        elif [[ "$worktree_decision" == "keep" ]]; then
+          # Under keep the branch stays checked out there, so there is
+          # nothing further to do for it either.
+          plan="keep-worktree"
+        elif [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
+          plan="secondary-current"
+        elif [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
+          plan="secondary-dirty"
+        else
+          plan="secondary"
+          [[ "$worktree_decision" == "prompt" || "$local_decision" == "prompt" ]] && ask=1
+          to_ask_item="$branch (worktree $wt)"
+        fi
+      elif [[ "$local_decision" == "keep" ]]; then
+        plan="keep-branch"
+      else
+        [[ "$local_decision" == "prompt" ]] && ask=1
+        to_ask_item="$branch"
+      fi
+      local_wt+=("$wt")
+      local_plan+=("$plan")
+      (( ask )) && to_ask+=("$to_ask_item")
+    done
+    if [[ "$local_decision" == "prompt" || "$worktree_decision" == "prompt" ]]; then
+      ask_batch "clean up" ${to_ask[@]+"${to_ask[@]}"}
+    fi
+
     # In mixed configurations one decision can be keep while the other
     # acts; count what the keep gates swallow so the header still adds up.
     kept_branches=0
@@ -960,25 +1068,24 @@ if [[ -n "$merge_target" ]]; then
     for i in "${!redundant_local[@]}"; do
       branch="${redundant_local[$i]}"
       via="${redundant_local_via[$i]}"
+      wt="${local_wt[$i]}"
       branch_announced=0
       summary_prefix="$branch: "
-      wt="$(worktree_for "$branch")"
-      if [[ -n "$wt" ]]; then
-        wt_canon="$(canonical_dir "$wt")" || wt_canon="$wt"
-        if [[ -n "$main_repo_dir" && "$wt_canon" == "$main_repo_dir" ]]; then
-          # Checked out in the main checkout: switch that to the default
-          # branch first. The switch rides on the branch decision since it
-          # only exists to let the delete happen. Untracked files don't
-          # block the switch — git leaves them alone.
-          if [[ "$local_decision" == "keep" ]]; then
-            kept_branches=$((kept_branches + 1))
-            continue
-          fi
-          if [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
-            announce_branch "$branch"
-            attention "    skipped (checked out at $wt; tracked files have uncommitted changes)"
-            continue
-          fi
+      case "${local_plan[$i]}" in
+        keep-branch)
+          kept_branches=$((kept_branches + 1))
+          continue
+          ;;
+        keep-worktree)
+          kept_worktrees=$((kept_worktrees + 1))
+          continue
+          ;;
+        main-dirty)
+          announce_branch "$branch"
+          attention "    skipped (checked out at $wt; tracked files have uncommitted changes)"
+          continue
+          ;;
+        main)
           announce_branch "$branch"
           if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
             echo "    skipped"
@@ -999,36 +1106,32 @@ if [[ -n "$merge_target" ]]; then
             failure "    skipped (${err//$'\n'/ })"
           fi
           continue
-        fi
-        # Checked out in a secondary worktree: remove the worktree (its own
-        # decision), then the branch. Under keep the branch stays checked
-        # out there, so there is nothing further to do for it either.
-        if [[ "$worktree_decision" == "keep" ]]; then
-          kept_worktrees=$((kept_worktrees + 1))
-          continue
-        fi
-        if [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
+          ;;
+        secondary-current)
           announce_branch "$branch"
           echo "    skipped (checked out in current worktree $wt)"
           continue
-        fi
-        if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
+          ;;
+        secondary-dirty)
           announce_branch "$branch"
           attention "    skipped (worktree $wt not clean)"
           continue
-        fi
-        announce_branch "$branch"
-        if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
-          echo "    skipped (worktree kept)"
-          continue
-        fi
-        if err="$(git worktree remove "$wt" 2>&1)"; then
-          done_line "    removed worktree $wt"
-        else
-          failure "    skipped (cannot remove worktree: ${err//$'\n'/ })"
-          continue
-        fi
-      fi
+          ;;
+        secondary)
+          # Remove the worktree (its own decision), then the branch.
+          announce_branch "$branch"
+          if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
+            echo "    skipped (worktree kept)"
+            continue
+          fi
+          if err="$(git worktree remove "$wt" 2>&1)"; then
+            done_line "    removed worktree $wt"
+          else
+            failure "    skipped (cannot remove worktree: ${err//$'\n'/ })"
+            continue
+          fi
+          ;;
+      esac
 
       if [[ "$local_decision" == "keep" ]]; then
         kept_branches=$((kept_branches + 1))
@@ -1045,6 +1148,7 @@ if [[ -n "$merge_target" ]]; then
         failure "    skipped (${err//$'\n'/ })"
       fi
     done
+    batch_answer=""
     summary_prefix=""
     if (( kept_branches > 0 )); then
       echo "  kept $kept_branches branch(es) (tidy.local.branches keep)"
