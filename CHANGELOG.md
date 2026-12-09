@@ -6,6 +6,7 @@
 - Colored output at a terminal: yellow for what needs a look (a branch whose upstream is gone with unmerged work, a leftover worktree folder holding unsaved files, a redundant branch whose worktree has uncommitted changes, a sync blocked by something other than work in progress), red for failures, green for changes made. `color.tidy` or `color.ui` and `NO_COLOR` control it.
 - Says so when branch cleanup is skipped because the default branch can't be determined, rather than skipping it silently.
 - Run outside a repository, suggests `git tidy *`.
+- Item lines report outcomes in the past tense (`kept feat (upstream gone)`, `skipped …`) and headings say what tidy is doing (`==> skipping sync to main (…)`), so neither reads as a command.
 
 ## 1.5.0
 

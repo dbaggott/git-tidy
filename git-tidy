@@ -309,7 +309,7 @@ current_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
 # OID, so a branch that moved since rejects.
 origin_ok=0
 if (( offline )); then
-  heading "skip fetch (--offline)"
+  heading "skipping fetch (--offline)"
 else
   heading "git fetch --all --prune"
   fetch_ok=1
@@ -474,9 +474,9 @@ if (( ${#detached_dirs[@]} > 0 )); then
     for dir in "${detached_dirs[@]}"; do
       unsaved="$(first_unsaved_file "$dir")"
       if [[ "$unsaved" == "$dir" ]]; then
-        attention "  keep $dir (not fully readable)"
+        attention "  kept $dir (not fully readable)"
       elif [[ -n "$unsaved" ]]; then
-        attention "  keep $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
+        attention "  kept $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
       fi
     done
   else
@@ -484,21 +484,21 @@ if (( ${#detached_dirs[@]} > 0 )); then
     for dir in "${detached_dirs[@]}"; do
       unsaved="$(first_unsaved_file "$dir")"
       if [[ "$unsaved" == "$dir" ]]; then
-        attention "  skip $dir (not fully readable)"
+        attention "  skipped $dir (not fully readable)"
         continue
       fi
       if [[ -n "$unsaved" ]]; then
-        attention "  skip $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
+        attention "  skipped $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
         continue
       fi
       if ! should_act "$detached_decision" "  remove detached folder $dir?"; then
-        echo "  skip $dir"
+        echo "  skipped $dir"
         continue
       fi
       if err="$(rm -rf -- "$dir" 2>&1)"; then
         done_line "  removed $dir"
       else
-        failure "  skip $dir (rm failed: $err)"
+        failure "  skipped $dir (rm failed: $err)"
       fi
     done
   fi
@@ -641,7 +641,7 @@ branch_redundant() {
 # Deleting on origin needs origin: skip the section rather than letting
 # every push attempt time out against an unreachable remote.
 if [[ "$merge_target" == refs/remotes/origin/* ]] && (( ! origin_ok )); then
-  heading "skip remote branch cleanup (origin not fetched this run)"
+  heading "skipping remote branch cleanup (origin not fetched this run)"
 elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   remote_decision="$(decision_for tidy.remote.branches)"
 
@@ -699,7 +699,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
       if ! should_act "$remote_decision" "  delete origin/$name?"; then
-        echo "  skip origin/$name"
+        echo "  skipped origin/$name"
         continue
       fi
       # Lease-protected delete: branch_redundant judged the branch as of
@@ -709,7 +709,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
                   origin ":refs/heads/$name" 2>&1)"; then
         done_line "  deleted origin/$name${via:+ ($via)}"
       else
-        failure "  skip origin/$name (push failed: ${err//$'\n'/ })"
+        failure "  skipped origin/$name (push failed: ${err//$'\n'/ })"
       fi
     done
   fi
@@ -742,9 +742,9 @@ announce_branch() {
 
 # --- redundant local branches and their worktrees -------------------------------
 if [[ -z "$default_branch" ]]; then
-  attention "==> skip branch cleanup and sync (no default branch: origin/HEAD is unset and there is no local main or master)"
+  attention "==> skipping branch cleanup and sync (no default branch: origin/HEAD is unset and there is no local main or master)"
 elif [[ -z "$merge_target" ]]; then
-  attention "==> skip branch cleanup ($default_branch exists neither on origin nor locally)"
+  attention "==> skipping branch cleanup ($default_branch exists neither on origin nor locally)"
 fi
 
 local_decision="$(decision_for tidy.local.branches)"
@@ -802,12 +802,12 @@ if [[ -n "$merge_target" ]]; then
           fi
           if [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
             announce_branch "$branch"
-            attention "    skip (checked out at $wt; tracked files have uncommitted changes)"
+            attention "    skipped (checked out at $wt; tracked files have uncommitted changes)"
             continue
           fi
           announce_branch "$branch"
           if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
-            echo "    skip"
+            echo "    skipped"
             continue
           fi
           if err="$(git -C "$wt" switch --quiet "$default_branch" 2>&1)"; then
@@ -816,13 +816,13 @@ if [[ -n "$merge_target" ]]; then
               current_branch="$default_branch"
             fi
           else
-            failure "    skip (cannot switch to $default_branch: ${err//$'\n'/ })"
+            failure "    skipped (cannot switch to $default_branch: ${err//$'\n'/ })"
             continue
           fi
           if err="$(git branch -D "$branch" 2>&1)"; then
             done_line "    deleted branch${via:+ ($via)}"
           else
-            failure "    skip (${err//$'\n'/ })"
+            failure "    skipped (${err//$'\n'/ })"
           fi
           continue
         fi
@@ -835,23 +835,23 @@ if [[ -n "$merge_target" ]]; then
         fi
         if [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
           announce_branch "$branch"
-          echo "    skip (checked out in current worktree $wt)"
+          echo "    skipped (checked out in current worktree $wt)"
           continue
         fi
         if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
           announce_branch "$branch"
-          attention "    skip (worktree $wt not clean)"
+          attention "    skipped (worktree $wt not clean)"
           continue
         fi
         announce_branch "$branch"
         if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
-          echo "    skip (worktree kept)"
+          echo "    skipped (worktree kept)"
           continue
         fi
         if err="$(git worktree remove "$wt" 2>&1)"; then
           done_line "    removed worktree $wt"
         else
-          failure "    skip (cannot remove worktree: ${err//$'\n'/ })"
+          failure "    skipped (cannot remove worktree: ${err//$'\n'/ })"
           continue
         fi
       fi
@@ -862,13 +862,13 @@ if [[ -n "$merge_target" ]]; then
       fi
       announce_branch "$branch"
       if ! should_act "$local_decision" "    delete branch $branch?"; then
-        echo "    skip"
+        echo "    skipped"
         continue
       fi
       if err="$(git branch -D "$branch" 2>&1)"; then
         done_line "    deleted branch${via:+ ($via)}"
       else
-        failure "    skip (${err//$'\n'/ })"
+        failure "    skipped (${err//$'\n'/ })"
       fi
     done
     summary_prefix=""
@@ -883,7 +883,7 @@ if [[ -n "$merge_target" ]]; then
   if (( ${#gone_unmerged[@]} > 0 )); then
     heading "keeping ${#gone_unmerged[@]} branch(es) with work not on origin/$default_branch"
     for branch in "${gone_unmerged[@]}"; do
-      attention "  keep $branch (upstream gone)"
+      attention "  kept $branch (upstream gone)"
     done
   fi
 fi
@@ -942,9 +942,9 @@ if [[ -n "$default_branch" ]]; then
     # Name the parked branch: "HEAD has commits..." without saying where
     # HEAD is sends the user off to find out.
     if [[ -n "$current_branch" && "$current_branch" != "$default_branch" ]]; then
-      line="skip sync to $default_branch (on $current_branch: $in_progress_reason)"
+      line="skipping sync to $default_branch (on $current_branch: $in_progress_reason)"
     else
-      line="skip sync to $default_branch ($in_progress_reason)"
+      line="skipping sync to $default_branch ($in_progress_reason)"
     fi
     if (( sync_blocker_odd )); then
       attention "==> $line"
@@ -958,7 +958,7 @@ if [[ -n "$default_branch" ]]; then
     if [[ "$current_branch" != "$default_branch" ]]; then
       heading "git switch $default_branch"
       if ! err="$(git switch --quiet "$default_branch" 2>&1)"; then
-        failure "  skip switch (${err//$'\n'/ })"
+        failure "  skipped switch (${err//$'\n'/ })"
       fi
     fi
     if [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" == "$default_branch" ]]; then
@@ -968,7 +968,7 @@ if [[ -n "$default_branch" ]]; then
           failure "  pull failed; leaving the checkout as-is"
         fi
       else
-        heading "skip pull (origin not fetched this run)"
+        heading "skipping pull (origin not fetched this run)"
       fi
     fi
   fi
