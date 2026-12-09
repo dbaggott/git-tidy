@@ -531,11 +531,11 @@ multi_status=0
 out_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi"/* "$multi/a" 2>&1)" || multi_status=$?
 assert "multi-DIR tidy exits 0" test "$multi_status" -eq 0
 assert "multi-DIR tidy visits each repo once" \
-  test "$(grep -cE "^### $multi/(a|b)\$" <<<"$out_multi")" -eq 2
+  test "$(sed "/^==> needs attention/q" <<<"$out_multi" | grep -cE "^### $multi/(a|b)\$")" -eq 2
 assert "multi-DIR summary counts repos needing attention" \
   quiet grep -F "needs attention in 1 of 2 repositories" <<<"$out_multi"
 assert "multi-DIR summary lists the repo's item under it" \
-  quiet grep "abandoned (unsaved work" < <(sed -n "/^==> needs attention/,\$p" <<<"$out_multi" | grep -A2 -xF "$multi/b")
+  quiet grep "abandoned (unsaved work" < <(sed -n "/^==> needs attention/,\$p" <<<"$out_multi" | grep -A2 -xF "### $multi/b")
 assert "multi-DIR summary repeats the unsaved-work line" \
   test "$(grep -c "skipped .*abandoned (unsaved work, e.g. draft.txt)" <<<"$out_multi")" -eq 2
 assert "multi-DIR summary names the branch an indented line sits under" \

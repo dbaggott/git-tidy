@@ -251,7 +251,7 @@ if (( ${#target_dirs[@]} > 0 )); then
       printf '%sno such directory: %s%s\n' "$sgr_failure" "$target" "$sgr_reset"
     done
     for i in "${!summary_repos[@]}"; do
-      printf '%s%s%s\n' "$sgr_heading" "${summary_repos[$i]}" "$sgr_reset"
+      printf '%s### %s%s\n' "$sgr_repo" "${summary_repos[$i]}" "$sgr_reset"
       while IFS=$'\t' read -r kind text; do
         if [[ "$kind" == failure ]]; then
           printf '%s  %s%s\n' "$sgr_failure" "$text" "$sgr_reset"
