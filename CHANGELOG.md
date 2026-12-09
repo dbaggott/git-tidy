@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- At a terminal, offers to upgrade when a newer release is out, then runs your command again on the new version. The check runs in the background at most once a day, so no run waits on it. Declining holds off asking until a newer release is out or 30 days pass. `git config --global tidy.updateCheck false` turns it off.
+- `--self-upgrade` with an installer install replaces the copy that ran it, in its own prefix (`/usr/local/bin` after `PREFIX=/usr/local`), rather than always installing to `~/.local/bin`.
+- `--self-upgrade` fails with a message when the installer can't be downloaded, rather than exiting 0 having done nothing.
+
 ## 2.0.0
 
 - Takes several directories: `git tidy ~/git/*` or `git tidy ~/git/app ~/git/infra`. Each repository is tidied once, plain files a glob matches are skipped, and the run ends with a summary of what needs attention in each repository.
