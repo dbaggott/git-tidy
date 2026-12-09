@@ -513,6 +513,49 @@ out_rec="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$tree" 2>&1)" || rec_status=$?
 assert "recursive tidy exits 0" test "$rec_status" -eq 0
 assert "recursive tidy visits the plain repo" quiet grep -xF "### $tree/app" <<<"$out_rec"
 assert_not "repo under a hidden directory not visited" quiet grep -F vendored <<<"$out_rec"
+assert "recursive tidy summarizes a clean run" \
+  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_rec"
+assert_not "no color when stdout is not a terminal" quiet grep -F $'\033[' <<<"$out_rec"
+
+# --- several DIRs: each tidied once, plain files skipped, attention summarized
+multi="$sandbox/multi"
+mkdir -p "$multi"
+git clone -q "$sandbox/origin.git" "$multi/a" 2>/dev/null
+git clone -q "$sandbox/origin.git" "$multi/b" 2>/dev/null
+echo notes > "$multi/readme.txt"
+mkdir -p "$multi/b/.worktrees/abandoned"
+echo "never committed" > "$multi/b/.worktrees/abandoned/draft.txt"
+multi_status=0
+out_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi"/* "$multi/a" 2>&1)" || multi_status=$?
+assert "multi-DIR tidy exits 0" test "$multi_status" -eq 0
+assert "multi-DIR tidy visits each repo once" \
+  test "$(grep -cE "^### $multi/(a|b)\$" <<<"$out_multi")" -eq 2
+assert "multi-DIR summary counts repos needing attention" \
+  quiet grep -F "needs attention in 1 of 2 repositories" <<<"$out_multi"
+assert "multi-DIR summary names the repo and its item" \
+  quiet grep -A1 -xF "$multi/b" <<<"$out_multi"
+assert "multi-DIR summary repeats the unsaved-work line" \
+  test "$(grep -c "skip .*abandoned (unsaved work, e.g. draft.txt)" <<<"$out_multi")" -eq 2
+
+missing_status=0
+out_missing="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/a" "$sandbox/nope" 2>&1)" || missing_status=$?
+assert "a missing DIR fails the run" test "$missing_status" -eq 1
+assert "a missing DIR is named" quiet grep -F "no such directory: $sandbox/nope" <<<"$out_missing"
+assert "the other DIRs still run" quiet grep -xF "### $multi/a" <<<"$out_missing"
+
+# --- color: color.tidy=always colors attention yellow even when piped --------
+out_color="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.tidy GIT_CONFIG_VALUE_0=always \
+  "$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/b" 2>&1)" || true
+assert "attention line colored yellow" \
+  quiet grep -F $'\033[33m  skip' <<<"$out_color"
+assert "headings bold" quiet grep -F $'\033[1m==> git gc' <<<"$out_color"
+
+# --- outside any repo: point at the multi-DIR form --------------------------
+nonrepo_status=0
+out_nonrepo="$( (cd "$multi" && run_tidy) 2>&1 )" || nonrepo_status=$?
+assert "tidy outside a repo exits 1" test "$nonrepo_status" -eq 1
+assert "tidy outside a repo suggests git tidy *" \
+  quiet grep -F "To tidy every repository under this directory: git tidy *" <<<"$out_nonrepo"
 
 # --- a detached HEAD is someone's arrangement: sync leaves it alone ----------
 det="$sandbox/det"

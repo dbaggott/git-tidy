@@ -48,7 +48,7 @@ echo "Downloading git-tidy from $URL"
 curl -fsSL "$URL" -o "$tmp"
 
 # Sanity check: must be a bash script.
-if ! head -1 "$tmp" | grep -q '^#!/usr/bin/env bash'; then
+if ! grep -q '^#!/usr/bin/env bash' < <(head -1 "$tmp"); then
   echo "install: downloaded file does not look like git-tidy" >&2
   exit 1
 fi

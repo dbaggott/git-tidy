@@ -25,7 +25,9 @@ $ git tidy
 ==> done
 ```
 
-Run with `-i` for an interactive prompt before each destructive action, or pass a directory to tidy every repo found beneath it.
+Run with `-i` for an interactive prompt before each destructive action, or pass directories to tidy every repo found at or beneath them — `git tidy ~/git/*`, or `git tidy ~/git/app ~/git/infra` — ending with a summary of what needs attention in each.
+
+At a terminal the output is colored so the unusual stands out: yellow for what needs a look (an upstream gone with unmerged work, a leftover worktree folder holding unsaved files), red for failures, green for changes made. `color.tidy` (falling back to `color.ui`) set to `auto`, `always` or `never` controls it, and `NO_COLOR` turns `auto` off.
 
 ## Configuration
 

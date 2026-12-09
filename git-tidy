@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-VERSION="1.5.0"
+VERSION="1.6.0"
 
 print_usage() {
   cat <<'EOF'
@@ -14,12 +14,14 @@ git-tidy — return a repository to a clean baseline: delete branches,
 worktrees, and leftover folders whose work the default branch already
 contains, then sync the checkout to a fresh default branch.
 
-Usage: git tidy [-i|--interactive] [--offline] [DIR]
+Usage: git tidy [-i|--interactive] [--offline] [DIR...]
 
 Without DIR: tidies the current git repository.
-With DIR:    tidies every repository under DIR. Hidden directories are
-             not searched, leaving vendored checkouts and tool caches
-             alone.
+With DIRs:   tidies every repository at or under each DIR, e.g.
+             git tidy ~/git/*  or  git tidy ~/git/app ~/git/infra
+             Hidden directories are not searched, leaving vendored
+             checkouts and tool caches alone. Ends with a summary of
+             what needs attention in each repository.
 
 Each run: git fetch --all --prune and git worktree prune; remove
 detached folders left under .worktree[s]/; delete redundant branches on
@@ -56,12 +58,17 @@ Configuration (git config, per repo or --global; details in the README):
 
   e.g.  git config --global tidy.local.worktrees prompt
         git config --get-regexp '^tidy\.'   # current configuration
+
+Color: on at a terminal. Yellow marks what needs a look (work at risk,
+leftovers tidy will not touch), red a failure, green a change made.
+color.tidy, else color.ui (auto | always | never), decides; NO_COLOR
+turns auto off.
 EOF
 }
 
 interactive=0
 offline=0
-target_dir=""
+target_dirs=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -i|--interactive) interactive=1; shift ;;
@@ -125,43 +132,131 @@ while [[ $# -gt 0 ]]; do
       exit 2
       ;;
     *)
-      if [[ -n "$target_dir" ]]; then
-        echo "git-tidy: extra argument: $1" >&2
-        exit 2
-      fi
-      target_dir="$1"
+      target_dirs+=("$1")
       shift
       ;;
   esac
 done
 
-# Recursive mode: tidy every repo under target_dir.
-if [[ -n "$target_dir" ]]; then
-  if [[ ! -d "$target_dir" ]]; then
-    echo "git-tidy: not a directory: $target_dir" >&2
-    exit 1
+# Color follows git's own colorbool rules for color.tidy (falling back to
+# color.ui). NO_COLOR is honored by telling git stdout is not a terminal,
+# so it turns auto off while an explicit always still wins.
+stdout_is_tty=false
+if [[ -t 1 && -z "${NO_COLOR:-}" ]]; then
+  stdout_is_tty=true
+fi
+sgr_reset="" sgr_repo="" sgr_heading="" sgr_done="" sgr_attention="" sgr_failure=""
+if [[ "$(git config --get-colorbool color.tidy "$stdout_is_tty" 2>/dev/null)" == true ]]; then
+  sgr_reset=$'\033[0m'
+  sgr_heading=$'\033[1m'
+  sgr_repo=$'\033[1;36m'
+  sgr_done=$'\033[32m'
+  sgr_attention=$'\033[33m'
+  sgr_failure=$'\033[31m'
+fi
+
+# Every output line goes through one of these, so its color says what kind
+# of line it is. Attention and failure lines are also appended, as
+# "<kind><TAB><text>", to the log a multi-repo parent passes in, which it
+# replays as the closing summary.
+heading() { printf '%s==> %s%s\n' "$sgr_heading" "$1" "$sgr_reset"; }
+done_line() { printf '%s%s%s\n' "$sgr_done" "$1" "$sgr_reset"; }
+log_for_summary() {
+  if [[ -n "${_GIT_TIDY_ATTENTION_LOG:-}" ]]; then
+    local text="$2"
+    text="${text#"${text%%[! ]*}"}"
+    printf '%s\t%s\n' "$1" "${text#==> }" >>"$_GIT_TIDY_ATTENTION_LOG"
   fi
+}
+attention() {
+  printf '%s%s%s\n' "$sgr_attention" "$1" "$sgr_reset"
+  log_for_summary attention "$1"
+}
+failure() {
+  printf '%s%s%s\n' "$sgr_failure" "$1" "$sgr_reset"
+  log_for_summary failure "$1"
+}
+
+# Multi-repo mode: tidy every repo at or under each target dir.
+if (( ${#target_dirs[@]} > 0 )); then
+  self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+  self="$self_dir/$(basename "${BASH_SOURCE[0]}")"
   pass_args=()
   (( interactive )) && pass_args+=(-i)
   (( offline )) && pass_args+=(--offline)
   status=0
-  while IFS= read -r gitdir; do
-    repo="${gitdir%/.git}"
-    echo "### $repo"
-    if ! ( cd "$repo" && "${BASH_SOURCE[0]}" ${pass_args[@]+"${pass_args[@]}"} ); then
-      echo "### failed: $repo"
+
+  # Gather first, so overlapping arguments (~/git and ~/git/app) visit a
+  # repo once. Non-directories are skipped without comment: a glob like
+  # ~/git/* routinely matches plain files.
+  repos=()
+  seen=$'\n'
+  for target in "${target_dirs[@]}"; do
+    if [[ ! -e "$target" ]]; then
+      echo "git-tidy: no such directory: $target" >&2
+      status=1
+      continue
+    fi
+    [[ -d "$target" ]] || continue
+    while IFS= read -r gitdir; do
+      repo="${gitdir%/.git}"
+      canon="$(cd "$repo" && pwd -P)" || continue
+      [[ "$seen" == *$'\n'"$canon"$'\n'* ]] && continue
+      seen="$seen$canon"$'\n'
+      repos+=("$repo")
+    done < <(find "$target" -mindepth 1 -type d -name '.?*' ! -name .git -prune \
+               -o -type d -name .git -prune -print 2>/dev/null | sort)
+  done
+
+  if (( ${#repos[@]} == 0 )); then
+    attention "==> no git repositories under: ${target_dirs[*]}"
+    exit "$status"
+  fi
+
+  attention_log="$(mktemp "${TMPDIR:-/tmp}/git-tidy.XXXXXX")"
+  trap 'rm -f "$attention_log"' EXIT
+  summary_repos=()
+  summary_logs=()
+  for repo in "${repos[@]}"; do
+    printf '%s### %s%s\n' "$sgr_repo" "$repo" "$sgr_reset"
+    : >"$attention_log"
+    if ! ( cd "$repo" && _GIT_TIDY_ATTENTION_LOG="$attention_log" \
+             "$BASH" "$self" ${pass_args[@]+"${pass_args[@]}"} ); then
+      printf '%s### failed: %s%s\n' "$sgr_failure" "$repo" "$sgr_reset"
+      printf 'failure\tgit tidy failed\n' >>"$attention_log"
       status=1
     fi
+    if [[ -s "$attention_log" ]]; then
+      summary_repos+=("$repo")
+      summary_logs+=("$(cat "$attention_log")")
+    fi
     echo
-  done < <(find "$target_dir" -mindepth 1 -type d -name '.?*' ! -name .git -prune \
-             -o -type d -name .git -prune -print 2>/dev/null | sort)
+  done
+
+  repo_noun="repositories"
+  (( ${#repos[@]} == 1 )) && repo_noun="repository"
+  if (( ${#summary_repos[@]} == 0 )); then
+    heading "nothing needs attention in ${#repos[@]} $repo_noun"
+  else
+    heading "needs attention in ${#summary_repos[@]} of ${#repos[@]} $repo_noun"
+    for i in "${!summary_repos[@]}"; do
+      printf '%s%s%s\n' "$sgr_heading" "${summary_repos[$i]}" "$sgr_reset"
+      while IFS=$'\t' read -r kind text; do
+        if [[ "$kind" == failure ]]; then
+          printf '%s  %s%s\n' "$sgr_failure" "$text" "$sgr_reset"
+        else
+          printf '%s  %s%s\n' "$sgr_attention" "$text" "$sgr_reset"
+        fi
+      done <<<"${summary_logs[$i]}"
+    done
+  fi
   exit "$status"
 fi
 
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
   echo "git-tidy: not inside a git repository" >&2
-  echo >&2
-  print_usage >&2
+  echo "To tidy every repository under this directory: git tidy *" >&2
+  echo "(git tidy --help for more)" >&2
   exit 1
 fi
 
@@ -212,13 +307,13 @@ current_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
 # OID, so a branch that moved since rejects.
 origin_ok=0
 if (( offline )); then
-  echo "==> skip fetch (--offline)"
+  heading "skip fetch (--offline)"
 else
-  echo "==> git fetch --all --prune"
+  heading "git fetch --all --prune"
   fetch_ok=1
   if ! git fetch --all --prune; then
     fetch_ok=0
-    echo "  fetch failed (continuing with the already-fetched state)"
+    failure "  fetch failed (continuing with the already-fetched state)"
   fi
 
   # fetch --all fails when ANY remote fails; origin itself may be fine,
@@ -238,7 +333,7 @@ else
   if (( origin_ok )) && git config --get remote.origin.url >/dev/null 2>&1 \
      && ! git symbolic-ref --quiet refs/remotes/origin/HEAD >/dev/null 2>&1; then
     if git remote set-head origin -a >/dev/null 2>&1; then
-      echo "  repaired origin/HEAD (was unset)"
+      done_line "  repaired origin/HEAD (was unset)"
     fi
   fi
 fi
@@ -256,7 +351,7 @@ if [[ -z "$default_branch" ]]; then
   done
 fi
 
-echo "==> git worktree prune"
+heading "git worktree prune"
 git worktree prune
 
 # Print the canonical path of directory "$1" (symlinks resolved).
@@ -373,25 +468,25 @@ if (( ${#detached_dirs[@]} > 0 )); then
     # keep is observable but quiet: one summary line — plus reports for
     # folders holding unsaved work, which are invisible to git and easy
     # to lose, so they are flagged whatever the configuration.
-    echo "==> keeping ${#detached_dirs[@]} detached worktree folder(s) (tidy.local.detachedFolders keep)"
+    heading "keeping ${#detached_dirs[@]} detached worktree folder(s) (tidy.local.detachedFolders keep)"
     for dir in "${detached_dirs[@]}"; do
       unsaved="$(first_unsaved_file "$dir")"
       if [[ "$unsaved" == "$dir" ]]; then
-        echo "  keep $dir (not fully readable)"
+        attention "  keep $dir (not fully readable)"
       elif [[ -n "$unsaved" ]]; then
-        echo "  keep $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
+        attention "  keep $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
       fi
     done
   else
-    echo "==> cleaning ${#detached_dirs[@]} detached worktree folder(s)"
+    heading "cleaning ${#detached_dirs[@]} detached worktree folder(s)"
     for dir in "${detached_dirs[@]}"; do
       unsaved="$(first_unsaved_file "$dir")"
       if [[ "$unsaved" == "$dir" ]]; then
-        echo "  skip $dir (not fully readable)"
+        attention "  skip $dir (not fully readable)"
         continue
       fi
       if [[ -n "$unsaved" ]]; then
-        echo "  skip $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
+        attention "  skip $dir (unsaved work, e.g. ${unsaved#"$dir"/})"
         continue
       fi
       if ! should_act "$detached_decision" "  remove detached folder $dir?"; then
@@ -399,9 +494,9 @@ if (( ${#detached_dirs[@]} > 0 )); then
         continue
       fi
       if err="$(rm -rf -- "$dir" 2>&1)"; then
-        echo "  removed $dir"
+        done_line "  removed $dir"
       else
-        echo "  skip $dir (rm failed: $err)"
+        failure "  skip $dir (rm failed: $err)"
       fi
     done
   fi
@@ -544,7 +639,7 @@ branch_redundant() {
 # Deleting on origin needs origin: skip the section rather than letting
 # every push attempt time out against an unreachable remote.
 if [[ "$merge_target" == refs/remotes/origin/* ]] && (( ! origin_ok )); then
-  echo "==> skip remote branch cleanup (origin not fetched this run)"
+  heading "skip remote branch cleanup (origin not fetched this run)"
 elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   remote_decision="$(decision_for tidy.remote.branches)"
 
@@ -595,9 +690,9 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
 
   if [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
-    echo "==> keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
+    heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
   elif (( ${#redundant_remote[@]} > 0 )); then
-    echo "==> cleaning ${#redundant_remote[@]} redundant remote branch(es)"
+    heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     for i in "${!redundant_remote[@]}"; do
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
@@ -610,9 +705,9 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
       # landed in between must not be destroyed.
       if err="$(git push --force-with-lease="refs/heads/$name:$(git rev-parse "refs/remotes/origin/$name")" \
                   origin ":refs/heads/$name" 2>&1)"; then
-        echo "  deleted origin/$name${via:+ ($via)}"
+        done_line "  deleted origin/$name${via:+ ($via)}"
       else
-        echo "  skip origin/$name (push failed: ${err//$'\n'/ })"
+        failure "  skip origin/$name (push failed: ${err//$'\n'/ })"
       fi
     done
   fi
@@ -644,6 +739,12 @@ announce_branch() {
 }
 
 # --- redundant local branches and their worktrees -------------------------------
+if [[ -z "$default_branch" ]]; then
+  attention "==> skip branch cleanup and sync (no default branch: origin/HEAD is unset and there is no local main or master)"
+elif [[ -z "$merge_target" ]]; then
+  attention "==> skip branch cleanup ($default_branch exists neither on origin nor locally)"
+fi
+
 local_decision="$(decision_for tidy.local.branches)"
 worktree_decision="$(decision_for tidy.local.worktrees)"
 
@@ -670,12 +771,12 @@ if [[ -n "$merge_target" ]]; then
   # always prints — it is information about work at risk, not an action.
   if [[ "$local_decision" == "keep" && "$worktree_decision" == "keep" ]]; then
     if (( ${#redundant_local[@]} > 0 )); then
-      echo "==> keeping ${#redundant_local[@]} redundant local branch(es) (tidy.local.branches keep)"
+      heading "keeping ${#redundant_local[@]} redundant local branch(es) (tidy.local.branches keep)"
     fi
   elif (( ${#redundant_local[@]} == 0 )); then
-    echo "==> no redundant local branches"
+    heading "no redundant local branches"
   else
-    echo "==> cleaning ${#redundant_local[@]} redundant local branch(es)"
+    heading "cleaning ${#redundant_local[@]} redundant local branch(es)"
     # In mixed configurations one decision can be keep while the other
     # acts; count what the keep gates swallow so the header still adds up.
     kept_branches=0
@@ -698,7 +799,7 @@ if [[ -n "$merge_target" ]]; then
           fi
           if [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
             announce_branch "$branch"
-            echo "    skip (checked out at $wt; tracked files have uncommitted changes)"
+            attention "    skip (checked out at $wt; tracked files have uncommitted changes)"
             continue
           fi
           announce_branch "$branch"
@@ -707,18 +808,18 @@ if [[ -n "$merge_target" ]]; then
             continue
           fi
           if err="$(git -C "$wt" switch --quiet "$default_branch" 2>&1)"; then
-            echo "    switched $wt to $default_branch"
+            done_line "    switched $wt to $default_branch"
             if [[ "$branch" == "$current_branch" ]]; then
               current_branch="$default_branch"
             fi
           else
-            echo "    skip (cannot switch to $default_branch: ${err//$'\n'/ })"
+            failure "    skip (cannot switch to $default_branch: ${err//$'\n'/ })"
             continue
           fi
           if err="$(git branch -D "$branch" 2>&1)"; then
-            echo "    deleted branch${via:+ ($via)}"
+            done_line "    deleted branch${via:+ ($via)}"
           else
-            echo "    skip (${err//$'\n'/ })"
+            failure "    skip (${err//$'\n'/ })"
           fi
           continue
         fi
@@ -736,7 +837,7 @@ if [[ -n "$merge_target" ]]; then
         fi
         if [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
           announce_branch "$branch"
-          echo "    skip (worktree $wt not clean)"
+          attention "    skip (worktree $wt not clean)"
           continue
         fi
         announce_branch "$branch"
@@ -745,9 +846,9 @@ if [[ -n "$merge_target" ]]; then
           continue
         fi
         if err="$(git worktree remove "$wt" 2>&1)"; then
-          echo "    removed worktree $wt"
+          done_line "    removed worktree $wt"
         else
-          echo "    skip (cannot remove worktree: ${err//$'\n'/ })"
+          failure "    skip (cannot remove worktree: ${err//$'\n'/ })"
           continue
         fi
       fi
@@ -762,9 +863,9 @@ if [[ -n "$merge_target" ]]; then
         continue
       fi
       if err="$(git branch -D "$branch" 2>&1)"; then
-        echo "    deleted branch${via:+ ($via)}"
+        done_line "    deleted branch${via:+ ($via)}"
       else
-        echo "    skip (${err//$'\n'/ })"
+        failure "    skip (${err//$'\n'/ })"
       fi
     done
     if (( kept_branches > 0 )); then
@@ -776,9 +877,9 @@ if [[ -n "$merge_target" ]]; then
   fi
 
   if (( ${#gone_unmerged[@]} > 0 )); then
-    echo "==> keeping ${#gone_unmerged[@]} branch(es) with work not on origin/$default_branch"
+    heading "keeping ${#gone_unmerged[@]} branch(es) with work not on origin/$default_branch"
     for branch in "${gone_unmerged[@]}"; do
-      echo "  keep $branch (upstream gone)"
+      attention "  keep $branch (upstream gone)"
     done
   fi
 fi
@@ -786,6 +887,9 @@ fi
 # Sync the main checkout to the default branch when nothing is in progress.
 if [[ -n "$default_branch" ]]; then
   in_progress_reason=""
+  # Uncommitted changes and unpushed commits are ordinary work in progress;
+  # any other blocker is something to look at.
+  sync_blocker_odd=0
 
   # Other worktrees never block the sync: neither switching this checkout
   # nor a ff-only pull can disturb them. What blocks is work in *this*
@@ -814,6 +918,7 @@ if [[ -n "$default_branch" ]]; then
       default_wt="$(worktree_for "$default_branch")"
       if [[ -n "$default_wt" ]]; then
         append_reason "$default_branch checked out at $default_wt"
+        sync_blocker_odd=1
       fi
     fi
     if [[ -n "$(git status --porcelain -uno)" ]]; then
@@ -825,6 +930,7 @@ if [[ -n "$default_branch" ]]; then
       fi
     else
       append_reason "cannot compare HEAD to origin/$default_branch"
+      sync_blocker_odd=1
     fi
   fi
 
@@ -832,33 +938,38 @@ if [[ -n "$default_branch" ]]; then
     # Name the parked branch: "HEAD has commits..." without saying where
     # HEAD is sends the user off to find out.
     if [[ -n "$current_branch" && "$current_branch" != "$default_branch" ]]; then
-      echo "==> skip sync to $default_branch (on $current_branch: $in_progress_reason)"
+      line="skip sync to $default_branch (on $current_branch: $in_progress_reason)"
     else
-      echo "==> skip sync to $default_branch ($in_progress_reason)"
+      line="skip sync to $default_branch ($in_progress_reason)"
+    fi
+    if (( sync_blocker_odd )); then
+      attention "==> $line"
+    else
+      heading "$line"
     fi
   else
     # Both steps can fail in normal use now that untracked files don't
     # gate sync (e.g. an untracked file an incoming tracked one would
     # overwrite) — report and carry on so gc still runs.
     if [[ "$current_branch" != "$default_branch" ]]; then
-      echo "==> git switch $default_branch"
+      heading "git switch $default_branch"
       if ! err="$(git switch --quiet "$default_branch" 2>&1)"; then
-        echo "  skip switch (${err//$'\n'/ })"
+        failure "  skip switch (${err//$'\n'/ })"
       fi
     fi
     if [[ "$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)" == "$default_branch" ]]; then
       if (( origin_ok )); then
-        echo "==> git pull --ff-only"
+        heading "git pull --ff-only"
         if ! git pull --ff-only; then
-          echo "  pull failed; leaving the checkout as-is"
+          failure "  pull failed; leaving the checkout as-is"
         fi
       else
-        echo "==> skip pull (origin not fetched this run)"
+        heading "skip pull (origin not fetched this run)"
       fi
     fi
   fi
 fi
 
-echo "==> git gc"
+heading "git gc"
 git gc --quiet
-echo "==> done"
+heading "done"

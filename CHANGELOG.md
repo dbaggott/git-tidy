@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+- Takes several directories: `git tidy ~/git/*` or `git tidy ~/git/app ~/git/infra`. Each repository is tidied once, plain files a glob matches are skipped, and the run ends with a summary of what needs attention in each repository.
+- Colored output at a terminal: yellow for what needs a look (a branch whose upstream is gone with unmerged work, a leftover worktree folder holding unsaved files, a redundant branch whose worktree has uncommitted changes, a sync blocked by something other than work in progress), red for failures, green for changes made. `color.tidy` or `color.ui` and `NO_COLOR` control it.
+- Says so when branch cleanup is skipped because the default branch can't be determined, rather than skipping it silently.
+- Run outside a repository, suggests `git tidy *`.
+
 ## 1.5.0
 
 - When the content check hits a conflict, a merged GitHub PR vouches for a branch whose tip is anywhere in the PR's history, not only its head. A tip that heads an open PR is never vouched for.
