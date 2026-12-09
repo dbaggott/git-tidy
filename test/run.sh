@@ -1117,6 +1117,17 @@ assert "a stale cache is refreshed" wait_for_record "$up_cache/latest-release" "
 out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
 assert_not "no offer to a copy run from a clone" offered "$out_up"
 
+# Root writes through any mode, so a read-only bin/ can only be tested as
+# another user.
+if [[ "$(id -u)" -ne 0 ]]; then
+  chmod 555 "$up/local/bin"
+  out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
+  chmod 755 "$up/local/bin"
+  assert_not "no offer to a copy in a directory this user can't write" offered "$out_up"
+else
+  echo "skip: read-only install test (running as root)"
+fi
+
 # A multi-DIR run asks once, not again in each repository's run. A
 # directory where the decline record goes keeps the decline from being
 # saved, so it is not what stops the second ask.

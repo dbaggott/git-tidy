@@ -289,8 +289,10 @@ offer_upgrade() {
   fi
   [[ "$enabled" == false ]] && return 0
   # Only an install an upgrade replaces in place: a copy run from a clone
-  # would go on running the old version.
+  # would go on running the old version, and one in a directory this user
+  # can't write (a sudo install) can't be replaced.
   homebrew_install || installer_prefix >/dev/null || return 0
+  [[ -w "$(dirname "${BASH_SOURCE[0]}")" ]] || return 0
   # A decline that cannot be saved would be asked again every run.
   mkdir -p "$upgrade_cache_dir" 2>/dev/null && [[ -w "$upgrade_cache_dir" ]] || return 0
 
