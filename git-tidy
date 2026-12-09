@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 
 print_usage() {
   cat <<'EOF'
@@ -49,6 +49,8 @@ Options:
   -V, --version       Print version and exit.
       --self-upgrade  Fetch the latest version (brew upgrade for
                       Homebrew installs; the installer otherwise).
+                      At a terminal, git tidy also offers this when a
+                      newer release is out (checked once a day).
   -h, --help          Show this help.
 
 Configuration (git config, per repo or --global; details in the README):
@@ -58,6 +60,7 @@ Configuration (git config, per repo or --global; details in the README):
   tidy.local.worktrees        delete (default) | keep | prompt
   tidy.local.detachedFolders  delete (default) | keep | prompt
   tidy.local.worktreeDirs     .worktree:.worktrees:worktrees (default)
+  tidy.updateCheck            true (default) | false
 
   e.g.  git config --global tidy.local.worktrees prompt
         git config --get-regexp '^tidy\.'   # current configuration
@@ -69,6 +72,61 @@ turns auto off.
 EOF
 }
 
+# Upgrade this copy in place: through brew for a Homebrew install, the
+# installer otherwise. Returns the upgrade's status rather than exec'ing it,
+# so the upgrade offer can run the original command again afterwards.
+self_upgrade() {
+  # A Homebrew-managed copy upgrades through brew: re-running the curl
+  # installer would leave a second install in ~/.local/bin, shadowing
+  # or shadowed by this one depending on PATH order. Detect brew by
+  # resolving the running script's own path into the Cellar.
+  local self="${BASH_SOURCE[0]}" hops=0 link self_dir tap tap_repo installer
+  # Follow file symlinks (hop-capped: a symlink cycle must not hang
+  # the flag), then canonicalize the directory — brew's opt/ path
+  # symlinks the directory rather than the file, so following file
+  # symlinks alone would miss it.
+  while [[ -L "$self" ]] && (( hops < 40 )); do
+    link="$(readlink "$self")"
+    [[ "$link" == /* ]] || link="$(dirname "$self")/$link"
+    self="$link"
+    hops=$((hops + 1))
+  done
+  if self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)"; then
+    self="$self_dir/$(basename "$self")"
+  fi
+  if [[ "$self" == */Cellar/git-tidy/* ]]; then
+    if ! command -v brew >/dev/null 2>&1; then
+      echo "git-tidy: this copy is Homebrew-managed but brew is not on PATH; upgrade with: brew upgrade git-tidy" >&2
+      return 1
+    fi
+    echo "git-tidy: Homebrew install detected"
+    # brew upgrade consults the tap's local clone, and brew's
+    # auto-update is throttled — a release published minutes ago
+    # is invisible until something refreshes the tap. Pull just
+    # the owning tap; best-effort, so an offline upgrade still
+    # does whatever cached state allows. The grep tolerates both
+    # of brew's JSON shapes: pretty-printed ("tap": "x/y") from
+    # real brew, compact from --json consumers.
+    tap="$(brew info --json=v2 git-tidy 2>/dev/null \
+             | grep -o '"tap": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
+    if [[ -n "$tap" ]] && tap_repo="$(brew --repository "$tap" 2>/dev/null)" \
+       && [[ -d "$tap_repo" ]]; then
+      echo "git-tidy: refreshing $tap..."
+      git -C "$tap_repo" pull --ff-only --quiet 2>/dev/null || true
+    fi
+    echo "git-tidy: running brew upgrade git-tidy..."
+    brew upgrade git-tidy
+    return
+  fi
+  echo "git-tidy: fetching latest installer..."
+  if ! installer="$(curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh)"; then
+    echo "git-tidy: could not download the installer" >&2
+    return 1
+  fi
+  bash -c "$installer"
+}
+
+orig_args=("$@")
 interactive=0
 offline=0
 target_dirs=()
@@ -81,50 +139,8 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     --self-upgrade)
-      # A Homebrew-managed copy upgrades through brew: re-running the curl
-      # installer would leave a second install in ~/.local/bin, shadowing
-      # or shadowed by this one depending on PATH order. Detect brew by
-      # resolving the running script's own path into the Cellar.
-      self="${BASH_SOURCE[0]}"
-      # Follow file symlinks (hop-capped: a symlink cycle must not hang
-      # the flag), then canonicalize the directory — brew's opt/ path
-      # symlinks the directory rather than the file, so following file
-      # symlinks alone would miss it.
-      hops=0
-      while [[ -L "$self" ]] && (( hops < 40 )); do
-        link="$(readlink "$self")"
-        [[ "$link" == /* ]] || link="$(dirname "$self")/$link"
-        self="$link"
-        hops=$((hops + 1))
-      done
-      if self_dir="$(cd "$(dirname "$self")" 2>/dev/null && pwd -P)"; then
-        self="$self_dir/$(basename "$self")"
-      fi
-      if [[ "$self" == */Cellar/git-tidy/* ]]; then
-        if command -v brew >/dev/null 2>&1; then
-          echo "git-tidy: Homebrew install detected"
-          # brew upgrade consults the tap's local clone, and brew's
-          # auto-update is throttled — a release published minutes ago
-          # is invisible until something refreshes the tap. Pull just
-          # the owning tap; best-effort, so an offline upgrade still
-          # does whatever cached state allows. The grep tolerates both
-          # of brew's JSON shapes: pretty-printed ("tap": "x/y") from
-          # real brew, compact from --json consumers.
-          tap="$(brew info --json=v2 git-tidy 2>/dev/null \
-                   | grep -o '"tap": *"[^"]*"' | head -1 | cut -d'"' -f4 || true)"
-          if [[ -n "$tap" ]] && tap_repo="$(brew --repository "$tap" 2>/dev/null)" \
-             && [[ -d "$tap_repo" ]]; then
-            echo "git-tidy: refreshing $tap..."
-            git -C "$tap_repo" pull --ff-only --quiet 2>/dev/null || true
-          fi
-          echo "git-tidy: running brew upgrade git-tidy..."
-          exec brew upgrade git-tidy
-        fi
-        echo "git-tidy: this copy is Homebrew-managed but brew is not on PATH; upgrade with: brew upgrade git-tidy" >&2
-        exit 1
-      fi
-      echo "git-tidy: fetching latest installer..."
-      exec bash -c "$(curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh)"
+      self_upgrade
+      exit $?
       ;;
     -h|--help)
       print_usage
@@ -183,6 +199,119 @@ failure() {
   log_for_summary failure "$1"
 }
 
+# Upgrade offer. git tidy runs often, so a run never waits on the network:
+# it reads the latest release from a cache file, and when that is over a
+# day old starts a background refresh whose answer the next run sees.
+# Declining a version holds off asking until a newer one is released or
+# 30 days pass.
+upgrade_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/git-tidy"
+latest_release_file="$upgrade_cache_dir/latest-release"
+declined_upgrade_file="$upgrade_cache_dir/declined-upgrade"
+releases_url="${_GIT_TIDY_RELEASES_URL:-https://github.com/dbaggott/git-tidy/releases/latest}"
+
+# Whether version $1 is newer than version $2, both MAJOR.MINOR.PATCH.
+version_newer() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<<"$1"
+  IFS=. read -r b1 b2 b3 <<<"$2"
+  (( 10#$a1 != 10#$b1 )) && { (( 10#$a1 > 10#$b1 )); return; }
+  (( 10#$a2 != 10#$b2 )) && { (( 10#$a2 > 10#$b2 )); return; }
+  (( 10#$a3 > 10#$b3 ))
+}
+
+is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+# Print "<epoch> <version>" from a record file, or nothing when it is
+# missing or malformed.
+read_record() {
+  local at version
+  read -r at version <"$1" 2>/dev/null || true
+  if [[ "$at" =~ ^[0-9]+$ ]] && is_version "${version:-}"; then
+    echo "$at $version"
+  fi
+}
+
+write_record() {
+  mkdir -p "$upgrade_cache_dir" 2>/dev/null || return 0
+  local tmp
+  tmp="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 0
+  if ! { printf '%s %s\n' "$2" "$3" >"$tmp" && mv -f "$tmp" "$1"; }; then
+    rm -f "$tmp"
+  fi
+}
+
+# Resolve the latest release by following the releases/latest redirect to
+# /releases/tag/v<version>, as install.sh does: unlike the API, the
+# redirect is not rate-limited. A failed lookup still records the attempt
+# (keeping the last known version), so an offline machine tries once a day.
+refresh_latest_release() {
+  local url version="" previous
+  if url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --max-time 20 "$releases_url" 2>/dev/null)" \
+     && [[ "$url" == */releases/tag/v* ]]; then
+    version="${url##*/v}"
+  fi
+  if ! is_version "$version"; then
+    previous="$(read_record "$latest_release_file")"
+    version="${previous#* }"
+  fi
+  is_version "$version" || version="$VERSION"
+  write_record "$latest_release_file" "$(date +%s)" "$version"
+}
+
+offer_upgrade() {
+  [[ -t 0 && -t 1 ]] || return 0
+  [[ -z "${_GIT_TIDY_SKIP_UPGRADE_OFFER:-}" ]] || return 0
+  (( ! offline )) || return 0
+  local enabled
+  if ! enabled="$(git config --bool --get tidy.updateCheck 2>/dev/null)"; then
+    if git config --get tidy.updateCheck >/dev/null 2>&1; then
+      attention "git-tidy: ignoring invalid tidy.updateCheck '$(git config --get tidy.updateCheck)' (expected true or false)" >&2
+    fi
+    enabled=true
+  fi
+  [[ "$enabled" == false ]] && return 0
+
+  local now record checked_at="" latest="" declined_at="" declined="" answer
+  now="$(date +%s)"
+  record="$(read_record "$latest_release_file")"
+  if [[ -n "$record" ]]; then
+    checked_at="${record%% *}"
+    latest="${record#* }"
+  fi
+  if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 )); then
+    ( refresh_latest_release ) </dev/null >/dev/null 2>&1 &
+  fi
+  [[ -n "$latest" ]] && version_newer "$latest" "$VERSION" || return 0
+
+  record="$(read_record "$declined_upgrade_file")"
+  if [[ -n "$record" ]]; then
+    declined_at="${record%% *}"
+    declined="${record#* }"
+    if ! version_newer "$latest" "$declined" && (( now - declined_at < 30 * 86400 )); then
+      return 0
+    fi
+  fi
+
+  attention "git-tidy $latest is available (you have $VERSION); changes: https://github.com/dbaggott/git-tidy/blob/main/CHANGELOG.md"
+  read -r -p "Upgrade now? [y/N] " answer || answer=""
+  if [[ ! "$answer" =~ ^[Yy]$ ]]; then
+    write_record "$declined_upgrade_file" "$now" "$latest"
+    return 0
+  fi
+  if ! self_upgrade; then
+    failure "git-tidy: upgrade failed; continuing with $VERSION"
+    return 0
+  fi
+  if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
+    done_line "git-tidy: upgraded; run git tidy again to use the new version"
+    exit 0
+  fi
+  echo
+  _GIT_TIDY_SKIP_UPGRADE_OFFER=1 exec "$BASH" "${BASH_SOURCE[0]}" ${orig_args[@]+"${orig_args[@]}"}
+}
+
+offer_upgrade
+
 # Multi-repo mode: tidy every repo at or under each target dir.
 if (( ${#target_dirs[@]} > 0 )); then
   self_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -229,7 +358,7 @@ if (( ${#target_dirs[@]} > 0 )); then
     printf '%s### %s%s\n' "$sgr_repo" "$repo" "$sgr_reset"
     : >"$attention_log"
     if ! ( cd "$repo" && _GIT_TIDY_ATTENTION_LOG="$attention_log" \
-             "$BASH" "$self" ${pass_args[@]+"${pass_args[@]}"} ); then
+             _GIT_TIDY_SKIP_UPGRADE_OFFER=1 "$BASH" "$self" ${pass_args[@]+"${pass_args[@]}"} ); then
       printf '%s### failed: %s%s\n' "$sgr_failure" "$repo" "$sgr_reset"
       printf 'failure\tgit tidy failed\n' >>"$attention_log"
       status=1
