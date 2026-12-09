@@ -561,7 +561,9 @@ nonrepo_status=0
 out_nonrepo="$( (cd "$multi" && run_tidy) 2>&1 )" || nonrepo_status=$?
 assert "tidy outside a repo exits 1" test "$nonrepo_status" -eq 1
 assert "tidy outside a repo suggests git tidy *" \
-  quiet grep -F "To tidy every repository under this directory: git tidy *" <<<"$out_nonrepo"
+  quiet grep -xF "  git tidy *" <<<"$out_nonrepo"
+assert "tidy outside a repo names the directory" \
+  quiet grep -x "git-tidy: /.*/multi is not a git repository." <<<"$out_nonrepo"
 
 # --- a detached HEAD is someone's arrangement: sync leaves it alone ----------
 det="$sandbox/det"

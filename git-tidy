@@ -265,9 +265,9 @@ if (( ${#target_dirs[@]} > 0 )); then
 fi
 
 if ! git rev-parse --git-dir >/dev/null 2>&1; then
-  echo "git-tidy: not inside a git repository" >&2
-  echo "To tidy every repository under this directory: git tidy *" >&2
-  echo "(git tidy --help for more)" >&2
+  echo "git-tidy: $PWD is not a git repository." >&2
+  echo "To tidy every repository under it, run:" >&2
+  echo "  git tidy *" >&2
   exit 1
 fi
 
