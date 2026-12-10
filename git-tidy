@@ -1142,13 +1142,13 @@ if [[ -n "$merge_target" ]]; then
     # keep-worktree (a keep gate holds it back), or why it is skipped.
     local_wt=()
     local_plan=()
-    local_unsaved=()
+    local_changed=()
     to_ask=()
     for branch in "${redundant_local[@]}"; do
       wt="$(worktree_for "$branch")"
       plan="plain"
       ask=0
-      first_dirty=""
+      changed_example=""
       if [[ -n "$wt" ]]; then
         wt_canon="$(canonical_dir "$wt")" || wt_canon="$wt"
         if [[ -n "$main_repo_dir" && "$wt_canon" == "$main_repo_dir" ]]; then
@@ -1169,8 +1169,13 @@ if [[ -n "$merge_target" ]]; then
           plan="keep-worktree"
         elif [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
           plan="secondary-current"
-        elif first_dirty="$(git -C "$wt" status --porcelain -uall 2>/dev/null | head -1)"; [[ -n "$first_dirty" ]]; then
+        elif [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
           plan="secondary-dirty"
+          # -uall names a file inside a new folder rather than the folder;
+          # -z leaves the path unquoted, and a rename's new name first.
+          IFS= read -r -d '' changed_example \
+            < <(git -C "$wt" status --porcelain -z -uall 2>/dev/null) || true
+          changed_example="${changed_example:3}"
         else
           plan="secondary"
           [[ "$worktree_decision" == "prompt" || "$local_decision" == "prompt" ]] && ask=1
@@ -1190,7 +1195,7 @@ if [[ -n "$merge_target" ]]; then
       fi
       local_wt+=("$wt")
       local_plan+=("$plan")
-      local_unsaved+=("${first_dirty:3}")
+      local_changed+=("$changed_example")
       (( ask )) && to_ask+=("$to_ask_item")
     done
     if [[ "$local_decision" == "prompt" || "$worktree_decision" == "prompt" ]]; then
@@ -1257,7 +1262,7 @@ if [[ -n "$merge_target" ]]; then
           ;;
         secondary-dirty)
           announce_branch "$branch"
-          attention "    skipped (worktree $wt has unsaved work, e.g. ${local_unsaved[$i]})"
+          attention "    skipped (worktree $wt has uncommitted changes, e.g. ${local_changed[$i]})"
           continue
           ;;
         secondary)

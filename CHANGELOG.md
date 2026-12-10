@@ -2,7 +2,7 @@
 
 ## 2.4.2
 
-- When a worktree is kept because it holds unsaved work, the line names a file, as detached folders already do: `skipped (worktree <path> has unsaved work, e.g. bin/git-tidy)`. It used to say only `not clean`, and `git status` inside the worktree shows a new folder as one line, so finding what was in the way took a few steps.
+- When a worktree is kept because it has uncommitted changes, the line names one of the files: `skipped (worktree <path> has uncommitted changes, e.g. bin/git-tidy)`. It used to say only `not clean`, and `git status` inside the worktree shows a new folder as one line, so finding what was in the way took a few steps.
 
 ## 2.4.1
 
