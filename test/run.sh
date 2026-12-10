@@ -1093,6 +1093,48 @@ out_acn="$( (cd "$acn" && run_tidy) 2>&1 )" || true
 assert_not "no push-access line when nothing is redundant" \
   quiet grep "cannot push to origin" <<<"$out_acn"
 
+# A refused push is found before any GitHub lookup: a branch that conflicts
+# with the default branch, which would otherwise be looked up, is not.
+git init -q --bare "$sandbox/acg-origin.git"
+git -C "$dev" push -q "$sandbox/acg-origin.git" "refs/heads/$branch:refs/heads/$branch"
+acg="$sandbox/acg"
+git clone -q "$sandbox/acg-origin.git" "$acg" 2>/dev/null
+git -C "$acg" config user.email tidy-test@example.invalid
+git -C "$acg" config user.name tidy-test
+echo base >"$acg/acg.txt"
+git -C "$acg" add acg.txt
+git -C "$acg" commit -q -m "acg base"
+git -C "$acg" push -q origin "HEAD:refs/heads/$branch"
+git -C "$acg" switch -q -c acg-conflict
+echo theirs >"$acg/acg.txt"
+git -C "$acg" commit -q -am "acg conflicting work"
+git -C "$acg" push -q origin acg-conflict
+git -C "$acg" switch -q "$branch"
+git -C "$acg" branch -q -D acg-conflict
+echo ours >"$acg/acg.txt"
+git -C "$acg" commit -q -am "acg default moves on"
+git -C "$acg" push -q origin "HEAD:refs/heads/$branch"
+git -C "$acg" remote set-url origin https://github.com/tidy-test/acg.git
+git -C "$acg" config url."$sandbox/acg-origin.git".insteadOf https://github.com/tidy-test/acg.git
+git -C "$acg" config tidy.remote.branchScope all
+git -C "$acg" config protocol.ext.allow always
+git -C "$acg" config remote.origin.pushurl \
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acg.git% denied.'% >&2;% exit% 1"
+mkdir -p "$sandbox/ghstub-log"
+cat >"$sandbox/ghstub-log/gh" <<STUB
+#!/bin/sh
+[ "\$1" = "auth" ] && exit 0
+echo "\$*" >>"$sandbox/acg-gh.log"
+STUB
+chmod +x "$sandbox/ghstub-log/gh"
+: >"$sandbox/acg-gh.log"
+out_acg="$( (cd "$acg" && PATH="$sandbox/ghstub-log:$PATH" run_tidy) 2>&1 )" || true
+assert "refused push skips cleanup before a GitHub lookup" \
+  quiet grep "skipping remote branch cleanup (cannot push to origin: " <<<"$out_acg"
+assert_not "  … and no lookup was made" quiet grep "commits/" "$sandbox/acg-gh.log"
+assert "  … and the branch is kept on origin" \
+  quiet grep "refs/heads/acg-conflict$" <<<"$(git ls-remote --heads "$sandbox/acg-origin.git")"
+
 # Any other push failure (an expired token, the network) needs a look.
 git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
