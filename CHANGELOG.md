@@ -2,7 +2,7 @@
 
 ## 2.3.0
 
-- The upgrade offer defaults to yes: `Upgrade now? [Y/n]`, and pressing return upgrades. Answer `n` to decline.
+- The upgrade offer defaults to yes: `Upgrade now? [Y/n]`, and pressing return upgrades. Any answer other than `y` or `yes` declines.
 - The offer reads `git-tidy upgrade from <yours> -> <latest> is available`, followed by the changelog link.
 
 ## 2.2.0

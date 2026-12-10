@@ -1223,6 +1223,11 @@ assert "run went on after declining" quiet grep "not a git repository" <<<"$out_
 out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "declined version not offered again" offered "$out_up"
 
+# Only return or a yes upgrades; any other answer declines.
+rm -f "$up_cache/declined-upgrade"
+out_up="$(at_terminal "later" "$TIDY_BASH" "$up_tidy")"
+assert "an answer other than yes declines" quiet grep " 99.0.0$" "$up_cache/declined-upgrade"
+
 echo "$((now - 31 * 86400)) 99.0.0" >"$up_cache/declined-upgrade"
 out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert "declined version offered again after 30 days" offered "$out_up"

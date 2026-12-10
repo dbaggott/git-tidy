@@ -324,7 +324,7 @@ offer_upgrade() {
   attention "git-tidy upgrade from $VERSION -> $latest is available: https://github.com/dbaggott/git-tidy/blob/main/CHANGELOG.md"
   printf 'Upgrade now? [Y/n] '
   read -r answer || answer="n"
-  if [[ "$answer" =~ ^[Nn] ]]; then
+  if [[ -n "$answer" && ! "$answer" =~ ^[Yy] ]]; then
     write_record "$declined_upgrade_file" "$now" "$latest"
     return 0
   fi
