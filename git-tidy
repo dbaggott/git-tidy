@@ -1033,7 +1033,7 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     # expired token, an unloaded ssh key, the network) is worth a look,
     # with git's error.
     if grep -qE 'Permission to [^ ]+ denied|The requested URL returned error: 403' <<<"$push_err"; then
-      refused_as="$(sed -n 's/.*Permission to [^ ]* denied to \([^ .]*\).*/\1/p' <<<"$push_err" | head -n 1)"
+      refused_as="$(sed -n 's/.*Permission to [^ ]* denied to \(.*[^. ]\)\.\{0,1\}[[:space:]]*$/\1/p' <<<"$push_err" | head -n 1)"
       heading "skipping remote branch cleanup (no push access to origin${refused_as:+ as $refused_as})"
     else
       attention "==> skipping remote branch cleanup (cannot push to origin: ${push_err//$'\n'/ })"

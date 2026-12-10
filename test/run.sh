@@ -1136,6 +1136,13 @@ assert_not "  … and no lookup was made" quiet grep "commits/" "$sandbox/acg-gh
 assert "  … and the branch is kept on origin" \
   quiet grep "refs/heads/acg-conflict$" <<<"$(git ls-remote --heads "$sandbox/acg-origin.git")"
 
+# A refusal naming a deploy key keeps both words.
+git -C "$acc" config remote.origin.pushurl \
+  "ext::sh -c echo% 'ERROR:% Permission% to% tidy-test/acc.git% denied% to% deploy% key'% >&2;% exit% 1"
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
+assert "refusal names a deploy key in full" \
+  quiet grep "skipping remote branch cleanup (no push access to origin as deploy key)$" <<<"$out_acc"
+
 # An ssh key that isn't loaded is not a refusal: it needs a look.
 git -C "$acc" config remote.origin.pushurl \
   "ext::sh -c echo% 'git@github.com:% Permission% denied% (publickey).'% >&2;% exit% 1"
