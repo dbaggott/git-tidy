@@ -1059,14 +1059,14 @@ git clone -q "$sandbox/acc-origin.git" "$acc" 2>/dev/null
 git -C "$acc" config tidy.remote.branchScope all
 git -C "$acc" config protocol.ext.allow always
 git -C "$acc" config remote.origin.pushurl \
-  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acc.git% denied.'% >&2;% exit% 1"
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acc.git% denied% to% tidy-user.'% >&2;% exit% 1"
 git -C "$acc" branch -q acc-local "origin/$branch"
 acc_status=0
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || acc_status=$?
 assert "tidy exits 0 without push access" test "$acc_status" -eq 0
 assert "remote cleanup skipped without push access" \
-  quiet grep "skipping remote branch cleanup (cannot push to origin: " <<<"$out_acc"
-assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (cannot push"
+  quiet grep "skipping remote branch cleanup (no push access to origin as tidy-user)$" <<<"$out_acc"
+assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (no push access"
 assert_not "no delete attempted without push access" quiet grep "push failed" <<<"$out_acc"
 remote_heads="$(git ls-remote --heads "$sandbox/acc-origin.git")"
 assert "remote branches kept without push access" quiet grep "refs/heads/acc-two$" <<<"$remote_heads"
@@ -1092,7 +1092,7 @@ git -C "$acn" config remote.origin.pushurl \
   "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acn.git% denied.'% >&2;% exit% 1"
 out_acn="$( (cd "$acn" && run_tidy) 2>&1 )" || true
 assert_not "no push-access line when nothing is redundant" \
-  quiet grep "cannot push to origin" <<<"$out_acn"
+  quiet grep "push access\|cannot push to origin" <<<"$out_acn"
 
 # A refused push is found before any GitHub lookup: a branch that conflicts
 # with the default branch, which would otherwise be looked up, is not.
@@ -1131,10 +1131,25 @@ chmod +x "$sandbox/ghstub-log/gh"
 : >"$sandbox/acg-gh.log"
 out_acg="$( (cd "$acg" && PATH="$sandbox/ghstub-log:$PATH" run_tidy) 2>&1 )" || true
 assert "refused push skips cleanup before a GitHub lookup" \
-  quiet grep "skipping remote branch cleanup (cannot push to origin: " <<<"$out_acg"
+  quiet grep "skipping remote branch cleanup (no push access to origin)" <<<"$out_acg"
 assert_not "  … and no lookup was made" quiet grep "commits/" "$sandbox/acg-gh.log"
 assert "  … and the branch is kept on origin" \
   quiet grep "refs/heads/acg-conflict$" <<<"$(git ls-remote --heads "$sandbox/acg-origin.git")"
+
+# A refusal naming a deploy key keeps both words.
+git -C "$acc" config remote.origin.pushurl \
+  "ext::sh -c echo% 'ERROR:% Permission% to% tidy-test/acc.git% denied% to% deploy% key'% >&2;% exit% 1"
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
+assert "refusal names a deploy key in full" \
+  quiet grep "skipping remote branch cleanup (no push access to origin as deploy key)$" <<<"$out_acc"
+
+# An ssh key that isn't loaded is not a refusal: it needs a look.
+git -C "$acc" config remote.origin.pushurl \
+  "ext::sh -c echo% 'git@github.com:% Permission% denied% (publickey).'% >&2;% exit% 1"
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
+assert "remote cleanup skipped with git's error when the ssh key is refused" \
+  quiet grep "skipping remote branch cleanup (cannot push to origin: .*publickey" <<<"$out_acc"
+assert "  … printed as attention" printed_as attention "skipping remote branch cleanup (cannot push"
 
 # Any other push failure (an expired token, the network) needs a look.
 git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"

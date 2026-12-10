@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.3
+
+- When origin refuses your pushes for lack of permission, the skip line is now `skipping remote branch cleanup (no push access to origin as <account>)`, naming the account that was refused, rather than repeating git's whole error. Any other push failure (an expired token, an ssh key that isn't loaded, the network) still shows git's error and is listed for attention; an ssh `Permission denied (publickey)` used to be mistaken for a refusal.
+
 ## 2.4.2
 
 - When a worktree is kept because it has uncommitted changes, the line names one of the files: `skipped (worktree <path> has uncommitted changes, e.g. bin/git-tidy)`. It used to say only `not clean`, and `git status` inside the worktree shows a new folder as one line, so finding what was in the way took a few steps.
