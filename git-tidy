@@ -53,6 +53,9 @@ Options:
                       Homebrew installs; the installer otherwise).
                       At a terminal, git tidy also offers this when a
                       newer release is out (checked once a day).
+      --completion SHELL
+                      Print the tab-completion script for SHELL (bash
+                      or zsh), e.g. eval "$(git-tidy --completion bash)"
   -h, --help          Show this help.
 
 Configuration (git config, per repo or --global; details in the README):
@@ -145,6 +148,60 @@ installer_prefix() {
   dirname "$dir"
 }
 
+# The tab-completion script for $1. The bash one defines _git_tidy, which
+# git's own completion calls for `git tidy`; the zsh one defines _git-tidy,
+# which zsh's _git calls, and works both from an fpath file (as Homebrew
+# installs it) and from eval.
+print_completion() {
+  case "${1:-}" in
+    bash)
+      cat <<'EOF'
+_git_tidy() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}" word
+  COMPREPLY=()
+  if [[ "$prev" == --completion ]]; then
+    for word in $(compgen -W 'bash zsh' -- "$cur"); do COMPREPLY+=("$word "); done
+  elif [[ "$cur" == -* ]]; then
+    for word in $(compgen -W '-i --interactive --offline -V --version --self-upgrade --completion -h --help' -- "$cur"); do
+      COMPREPLY+=("$word ")
+    done
+  else
+    local IFS=$'\n'
+    COMPREPLY=($(compgen -d -- "$cur"))
+    # Quote and slash-terminate directory names; compgen -f is how bash 3.2,
+    # which lacks compopt, is switched into that mode.
+    compopt -o filenames 2>/dev/null || compgen -f /non-existing-dir/ >/dev/null || true
+  fi
+}
+complete -o default -o nospace -F _git_tidy git-tidy
+EOF
+      ;;
+    zsh)
+      cat <<'EOF'
+#compdef git-tidy
+_git-tidy() {
+  _arguments \
+    '(-i --interactive)'{-i,--interactive}'[ask before each destructive action]' \
+    '--offline[skip the network: no fetch, remote deletions or pull]' \
+    '(- *)'{-V,--version}'[print version and exit]' \
+    '(- *)--self-upgrade[fetch the latest version]' \
+    '(- *)--completion[print the tab-completion script]:shell:(bash zsh)' \
+    '(- *)'{-h,--help}'[show help]' \
+    '*:directory:_directories'
+}
+if [[ "${funcstack[1]}" == _git-tidy ]]; then
+  _git-tidy "$@"
+else
+  compdef _git-tidy git-tidy
+fi
+EOF
+      ;;
+    *)
+      echo "git-tidy: --completion takes bash or zsh" >&2
+      return 2
+      ;;
+  esac
+}
 
 orig_args=("$@")
 interactive=0
@@ -160,6 +217,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --self-upgrade)
       self_upgrade
+      exit $?
+      ;;
+    --completion)
+      print_completion "${2:-}"
       exit $?
       ;;
     -h|--help)
