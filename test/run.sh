@@ -1072,6 +1072,27 @@ assert "remote branches kept without push access" quiet grep "refs/heads/acc-two
 assert_not "local cleanup still ran without push access" \
   quiet git -C "$acc" show-ref --verify refs/heads/acc-local
 
+# Nothing redundant: origin isn't asked, and nothing is said about it.
+git init -q --bare "$sandbox/acn-origin.git"
+git -C "$dev" push -q "$sandbox/acn-origin.git" "refs/heads/$branch:refs/heads/$branch"
+acn="$sandbox/acn"
+git clone -q "$sandbox/acn-origin.git" "$acn" 2>/dev/null
+git -C "$acn" config user.email tidy-test@example.invalid
+git -C "$acn" config user.name tidy-test
+git -C "$acn" switch -q -c acn-work
+echo work >"$acn/acn-work.txt"
+git -C "$acn" add acn-work.txt
+git -C "$acn" commit -q -m "unmerged work"
+git -C "$acn" push -q origin acn-work
+git -C "$acn" switch -q "$branch"
+git -C "$acn" config tidy.remote.branchScope all
+git -C "$acn" config protocol.ext.allow always
+git -C "$acn" config remote.origin.pushurl \
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acn.git% denied.'% >&2;% exit% 1"
+out_acn="$( (cd "$acn" && run_tidy) 2>&1 )" || true
+assert_not "no push-access line when nothing is redundant" \
+  quiet grep "cannot push to origin" <<<"$out_acn"
+
 # Any other push failure (an expired token, the network) needs a look.
 git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true

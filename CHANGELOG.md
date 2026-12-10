@@ -2,7 +2,7 @@
 
 ## 2.4.1
 
-- When origin won't accept your pushes, remote branch cleanup is skipped before git-tidy works out which remote branches are redundant, rather than after. That work can mean a GitHub lookup per branch, so on a clone of someone else's repository with many branches it took half a minute or more for nothing. The line now reads `skipping remote branch cleanup (cannot push to origin: …)`, without a count.
+- When origin won't accept your pushes, remote branch cleanup is skipped before git-tidy asks GitHub which remote branches were merged, rather than after. Those lookups take one or more requests per branch, so on a clone of someone else's repository with many branches the skip used to wait half a minute or more. The line now reads `skipping remote branch cleanup (cannot push to origin: …)`, without a count, since the count is what the lookups were for.
 
 ## 2.4.0
 
