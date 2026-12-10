@@ -1047,6 +1047,137 @@ assert "remote cleanup skipped with unreachable origin" \
   quiet grep "skipping remote branch cleanup (origin not fetched this run)" <<<"$out_unr"
 assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (origin not fetched this run)"
 
+# --- no push access to origin: remote cleanup is skipped, not attempted ------
+# A push URL whose server refuses with a permission error stands in for a
+# clone of someone else's repository: fetch works, every push is refused.
+git init -q --bare "$sandbox/acc-origin.git"
+git -C "$dev" push -q "$sandbox/acc-origin.git" "refs/heads/$branch:refs/heads/$branch" \
+  "refs/heads/$branch:refs/heads/acc-one" "refs/heads/$branch:refs/heads/acc-two"
+acc="$sandbox/acc"
+git clone -q "$sandbox/acc-origin.git" "$acc" 2>/dev/null
+git -C "$acc" config tidy.remote.branchScope all
+git -C "$acc" config protocol.ext.allow always
+git -C "$acc" config remote.origin.pushurl \
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/acc.git% denied.'% >&2;% exit% 1"
+git -C "$acc" branch -q acc-local "origin/$branch"
+acc_status=0
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || acc_status=$?
+assert "tidy exits 0 without push access" test "$acc_status" -eq 0
+assert "remote cleanup skipped without push access" \
+  quiet grep "skipping 2 redundant remote branch(es) (cannot push to origin: " <<<"$out_acc"
+assert "  … printed as plain" printed_as plain "skipping 2 redundant remote branch"
+assert_not "no delete attempted without push access" quiet grep "push failed" <<<"$out_acc"
+remote_heads="$(git ls-remote --heads "$sandbox/acc-origin.git")"
+assert "remote branches kept without push access" quiet grep "refs/heads/acc-two$" <<<"$remote_heads"
+assert_not "local cleanup still ran without push access" \
+  quiet git -C "$acc" show-ref --verify refs/heads/acc-local
+
+# Any other push failure (an expired token, the network) needs a look.
+git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
+out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
+assert "remote cleanup skipped when origin cannot be pushed to" \
+  quiet grep "skipping 2 redundant remote branch(es) (cannot push to origin: " <<<"$out_acc"
+assert "  … printed as attention" printed_as attention "skipping 2 redundant remote branch"
+
+# --- several questions in a section: all / none / each first ---------------
+# Runs on a pseudo-terminal; answers are typed in order, one per question.
+tidy_at_terminal() {
+  local dir="$1" answers="$2"
+  shift 2
+  (cd "$dir" && python3 "$tidy_dir/test/at-terminal.py" "$answers" \
+     "$TIDY_BASH" "$tidy_dir/git-tidy" "$@") 2>&1 || true
+}
+# An origin of their own: the shared one holds other tests' branches.
+git init -q --bare "$sandbox/bat-origin.git"
+git -C "$dev" push -q "$sandbox/bat-origin.git" "refs/heads/$branch:refs/heads/$branch"
+on_origin() { quiet grep "refs/heads/$1$" <<<"$(git ls-remote --heads "$sandbox/bat-origin.git")"; }
+
+bat="$sandbox/bat"
+git clone -q "$sandbox/bat-origin.git" "$bat" 2>/dev/null
+git -C "$bat" config tidy.updateCheck false
+git -C "$bat" config tidy.remote.branchScope all
+git -C "$bat" config tidy.local.branches keep
+git -C "$bat" config tidy.local.worktrees keep
+git -C "$dev" push -q "$sandbox/bat-origin.git" "refs/heads/$branch:refs/heads/bat-a" \
+  "refs/heads/$branch:refs/heads/bat-b" "refs/heads/$branch:refs/heads/bat-c"
+
+# The default answer is none: nothing deleted, each listed once, no y/N.
+out_bat="$(tidy_at_terminal "$bat" "" -i)"
+assert "batch question asked for several remote branches" \
+  quiet grep "delete all 3? \[a\]ll / \[n\]one / \[e\]ach \[n\]" <<<"$out_bat"
+assert "batch question lists the branches" quiet grep "^    origin/bat-b" <<<"$out_bat"
+assert_not "none asks nothing further" quiet grep "\[y/N\]" <<<"$out_bat"
+assert "none says so once" quiet grep "^  skipped all 3$" <<<"$out_bat"
+assert_not "none does not repeat each branch" quiet grep "skipped origin/" <<<"$out_bat"
+assert "none keeps the branches" on_origin bat-a
+
+# each: asked one by one.
+out_bat="$(tidy_at_terminal "$bat" "e,y,n,n" -i)"
+assert "each asks per branch" quiet grep "delete origin/bat-c? \[y/N\]" <<<"$out_bat"
+assert_not "each deletes the branch answered yes" on_origin bat-a
+assert "each keeps the branches answered no" on_origin bat-b
+
+# all: no further questions.
+out_bat="$(tidy_at_terminal "$bat" "a" -i)"
+assert_not "all asks nothing further" quiet grep "\[y/N\]" <<<"$out_bat"
+assert_not "all deletes every branch" on_origin bat-b
+assert_not "all deletes every branch (last)" on_origin bat-c
+
+# One question needs no batch.
+git -C "$dev" push -q "$sandbox/bat-origin.git" "refs/heads/$branch:refs/heads/bat-d"
+out_bat="$(tidy_at_terminal "$bat" "y" -i)"
+assert_not "a single question is not batched" quiet grep "\[a\]ll" <<<"$out_bat"
+assert_not "the single question is still asked" on_origin bat-d
+
+# Local branches and worktrees: one batch for the section, listing only
+# what would be asked about — not a worktree with unsaved work.
+loc="$sandbox/loc"
+git clone -q "$sandbox/bat-origin.git" "$loc" 2>/dev/null
+git -C "$loc" config tidy.updateCheck false
+git -C "$loc" config tidy.remote.branches keep
+git -C "$loc" branch -q loc-plain "origin/$branch"
+git -C "$loc" worktree add -q "$loc/.worktrees/loc-wt" -b loc-wt "origin/$branch"
+git -C "$loc" worktree add -q "$loc/.worktrees/loc-dirty" -b loc-dirty "origin/$branch"
+echo unsaved > "$loc/.worktrees/loc-dirty/unsaved.txt"
+out_loc="$(tidy_at_terminal "$loc" "a" -i)"
+assert "local batch question covers branches and worktrees" \
+  quiet grep "clean up all 2? \[a\]ll" <<<"$out_loc"
+assert "local batch lists the worktree" quiet grep "^    loc-wt (worktree .*loc-wt)" <<<"$out_loc"
+assert_not "local batch leaves out the unclean worktree" quiet grep "^    loc-dirty" <<<"$out_loc"
+assert_not "all removes the worktree" test -e "$loc/.worktrees/loc-wt"
+assert_not "all deletes the worktree's branch" quiet git -C "$loc" show-ref --verify refs/heads/loc-wt
+assert_not "all deletes the plain branch" quiet git -C "$loc" show-ref --verify refs/heads/loc-plain
+assert "the unclean worktree stays" test -f "$loc/.worktrees/loc-dirty/unsaved.txt"
+
+# none on local branches prints nothing per branch: no empty headers.
+git -C "$loc" branch -q loc-none-a "origin/$branch"
+git -C "$loc" branch -q loc-none-b "origin/$branch"
+out_loc="$(tidy_at_terminal "$loc" "n" -i)"
+assert "none on local branches says so once" quiet grep "^  skipped all 2$" <<<"$out_loc"
+assert_not "none on local branches prints no branch header" quiet grep "^  loc-none-a:" <<<"$out_loc"
+assert "none keeps the local branches" quiet git -C "$loc" show-ref --verify refs/heads/loc-none-a
+
+# A worktree removed by its own delete decision is not named in the list.
+git -C "$loc" worktree add -q "$loc/.worktrees/loc-wt2" -b loc-wt2 "origin/$branch"
+out_loc="$(GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=tidy.local.branches GIT_CONFIG_VALUE_0=prompt \
+             GIT_CONFIG_KEY_1=tidy.local.worktrees GIT_CONFIG_VALUE_1=delete \
+             tidy_at_terminal "$loc" "n")"
+assert "the list names no worktree its decision removes anyway" quiet grep "^    loc-wt2$" <<<"$out_loc"
+
+# A y at the batch question is asked again, not taken as none.
+git -C "$loc" branch -q loc-y-a "origin/$branch"
+out_loc="$(tidy_at_terminal "$loc" "y,a" -i)"
+assert "an unrecognized batch answer is asked again" \
+  test "$(grep -c "clean up all .*\[a\]ll" <<<"$out_loc")" -eq 2
+assert_not "the answer asked again is taken" quiet git -C "$loc" show-ref --verify refs/heads/loc-y-a
+
+# Detached folders: listed without the one holding unsaved work.
+mkdir -p "$loc/.worktrees/gone-a" "$loc/.worktrees/gone-b" "$loc/.worktrees/gone-c"
+echo unsaved > "$loc/.worktrees/gone-c/notes.txt"
+out_loc="$(tidy_at_terminal "$loc" "n" -i)"
+assert "detached batch lists only removable folders" quiet grep "remove all 2? \[a\]ll" <<<"$out_loc"
+assert "none keeps the detached folders" test -d "$loc/.worktrees/gone-a"
+
 # --- the upgrade offer ------------------------------------------------------
 # The offer only runs at a terminal, so every test above is offline by
 # construction; these run an installed copy (one in <prefix>/bin) on a

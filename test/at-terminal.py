@@ -1,11 +1,13 @@
 """Run a command with stdin and stdout on a pseudo-terminal, as at a shell.
 
-Usage: python3 at-terminal.py ANSWER COMMAND [ARG...]
+Usage: python3 at-terminal.py ANSWERS COMMAND [ARG...]
 
-Prints everything the command writes. The first time the output shows a
-"[y/N]" question, ANSWER and a newline are typed in; an empty ANSWER just
-presses return. Exits with the command's status. `script` cannot stand in:
-macOS's version drops input piped to it.
+Prints everything the command writes. ANSWERS is a comma-separated list,
+typed in order, each followed by a newline, whenever the output stops at a
+question: a line ending in "] " ("[y/N] ", "[n] ") with nothing after it.
+An empty answer, and every question past the last answer, just presses
+return. Exits with the command's status. `script` cannot stand in: macOS's
+version drops input piped to it.
 """
 import os
 import pty
@@ -13,13 +15,13 @@ import select
 import sys
 import time
 
-answer = sys.argv[1].encode()
+answers = [a.encode() for a in sys.argv[1].split(",")]
 pid, fd = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[2], sys.argv[2:])
 
 output = b""
-answered = False
+answered_upto = 0  # output already answered; a question lies past it
 deadline = time.monotonic() + 60
 while time.monotonic() < deadline:
     ready, _, _ = select.select([fd], [], [], 1)
@@ -32,9 +34,9 @@ while time.monotonic() < deadline:
     if not chunk:
         break
     output += chunk
-    if not answered and b"[y/N]" in output:
-        os.write(fd, answer + b"\n")
-        answered = True
+    if output.endswith(b"] ") and len(output) > answered_upto:
+        os.write(fd, (answers.pop(0) if answers else b"") + b"\n")
+        answered_upto = len(output)
 else:
     os.kill(pid, 9)
     sys.stdout.write(output.decode(errors="replace"))

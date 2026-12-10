@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0
+
+- Skips remote branch cleanup, in one line, when origin won't accept your pushes (a clone of someone else's repository), rather than offering or attempting deletes that would all be refused.
+- When a section would ask about two or more items, it lists them and asks once: all, none (the default), or each.
+
 ## 2.1.0
 
 - At a terminal, offers to upgrade when a newer release is out, then runs your command again on the new version. The check runs in the background at most once a day, so no run waits on it. Declining holds off asking until a newer release is out or 30 days pass. `git config --global tidy.updateCheck false` turns it off.
