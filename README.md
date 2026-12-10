@@ -38,15 +38,6 @@ brew install git-tidy
 curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh | bash
 ```
 
-### Tab completion
-
-Homebrew installs it. With the script, add the line for your shell to its rc file:
-
-```sh
-eval "$(git-tidy --completion bash)"   # ~/.bashrc
-eval "$(git-tidy --completion zsh)"    # ~/.zshrc, after compinit
-```
-
 ## Usage
 
 ```sh

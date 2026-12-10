@@ -166,14 +166,13 @@ _git_tidy() {
       COMPREPLY+=("$word ")
     done
   else
-    local IFS=$'\n'
-    COMPREPLY=($(compgen -d -- "$cur"))
+    while IFS= read -r word; do COMPREPLY+=("$word"); done < <(compgen -d -- "$cur")
     # Quote and slash-terminate directory names; compgen -f is how bash 3.2,
     # which lacks compopt, is switched into that mode.
     compopt -o filenames 2>/dev/null || compgen -f /non-existing-dir/ >/dev/null || true
   fi
 }
-complete -o default -o nospace -F _git_tidy git-tidy
+complete -o dirnames -o nospace -F _git_tidy git-tidy
 EOF
       ;;
     zsh)

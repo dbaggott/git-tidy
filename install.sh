@@ -62,15 +62,6 @@ trap - EXIT
 installed_version="$("$TARGET" --version 2>/dev/null || echo 'git-tidy (unknown)')"
 echo "Installed: $TARGET ($installed_version)"
 
-if [[ "$fresh_install" == true ]]; then
-  case "${SHELL##*/}" in
-    zsh) rc='.zshrc, after compinit' completion_shell=zsh ;;
-    *) rc='.bashrc' completion_shell=bash ;;
-  esac
-  echo "Tab completion: add this to ~/$rc:"
-  echo "  eval \"\$(git-tidy --completion $completion_shell)\""
-fi
-
 case ":$PATH:" in
   *":$BINDIR:"*) ;;
   *)
@@ -79,3 +70,16 @@ case ":$PATH:" in
     echo "  export PATH=\"$BINDIR:\$PATH\""
     ;;
 esac
+
+# The rc file that sets up completion, for the shells --completion covers.
+completion_shell="${SHELL##*/}"
+case "$completion_shell" in
+  zsh) rc='.zshrc, after compinit' ;;
+  bash) if [[ "$(uname)" == Darwin ]]; then rc='.bash_profile'; else rc='.bashrc'; fi ;;
+  *) rc='' ;;
+esac
+if [[ "$fresh_install" == true && -n "$rc" ]]; then
+  echo
+  echo "Tab completion: add this to ~/$rc:"
+  echo "  eval \"\$(git-tidy --completion $completion_shell)\""
+fi

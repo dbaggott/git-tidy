@@ -1331,7 +1331,7 @@ assert_not "--completion fish fails" quiet "$TIDY_BASH" "$tidy_dir/git-tidy" --c
 # complete_as LINE: what the bash script offers for LINE, one per line, with
 # the cursor at its end. Through git's own completion when the line starts
 # with git and that is installed.
-mkdir -p "$sandbox/complete/dir one" "$sandbox/complete/dir2"
+mkdir -p "$sandbox/complete/dir one" "$sandbox/complete/dir2" "$sandbox/complete/d[x]" "$sandbox/complete/dx"
 touch "$sandbox/complete/file"
 git_completion=""
 for f in /opt/homebrew/etc/bash_completion.d/git-completion.bash \
@@ -1363,6 +1363,7 @@ for flag in $parser_flags; do
 done
 assert "the shell after --completion completes" quiet grep -x "zsh " <<<"$(complete_as "git tidy --completion z")"
 assert "a directory argument offers directories" quiet grep -x "dir one" <<<"$(complete_as "git tidy -i d")"
+assert "a directory name is offered as is, not as a glob" quiet grep -x "d\[x\]" <<<"$(complete_as "git-tidy d")"
 assert_not "  … and not files" quiet grep -x "file" <<<"$(complete_as "git tidy ")"
 if [[ -n "$git_completion" ]]; then
   echo "ok: git tidy completed through $git_completion"
