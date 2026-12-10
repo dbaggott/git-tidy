@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.3.0"
+VERSION="2.4.0"
 
 print_usage() {
   cat <<'EOF'
@@ -53,6 +53,9 @@ Options:
                       Homebrew installs; the installer otherwise).
                       At a terminal, git tidy also offers this when a
                       newer release is out (checked once a day).
+      --completion SHELL
+                      Print the tab-completion script for SHELL (bash
+                      or zsh), e.g. eval "$(git-tidy --completion bash)"
   -h, --help          Show this help.
 
 Configuration (git config, per repo or --global; details in the README):
@@ -145,6 +148,68 @@ installer_prefix() {
   dirname "$dir"
 }
 
+# The tab-completion script for $1, which works from eval and, for zsh, as
+# an fpath file named _git-tidy or _git_tidy (Homebrew installs both). Each
+# defines the function its shell's git completion calls for `git tidy`:
+# _git_tidy for git's own, _git-tidy for zsh's.
+print_completion() {
+  case "${1:-}" in
+    bash)
+      cat <<'EOF'
+_git_tidy() {
+  local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}" word
+  COMPREPLY=()
+  if [[ "$prev" == --completion ]]; then
+    for word in $(compgen -W 'bash zsh' -- "$cur"); do COMPREPLY+=("$word "); done
+  elif [[ "$cur" == -* ]]; then
+    for word in $(compgen -W '-i --interactive --offline -V --version --self-upgrade --completion -h --help' -- "$cur"); do
+      COMPREPLY+=("$word ")
+    done
+  else
+    while IFS= read -r word; do COMPREPLY+=("$word"); done < <(compgen -d -- "$cur")
+    # Quote and slash-terminate directory names; compgen -f is how bash 3.2,
+    # which lacks compopt, is switched into that mode.
+    compopt -o filenames 2>/dev/null || compgen -f /non-existing-dir/ >/dev/null || true
+  fi
+}
+complete -o dirnames -o nospace -F _git_tidy git-tidy
+EOF
+      ;;
+    zsh)
+      cat <<'EOF'
+#compdef git-tidy
+_git-tidy() {
+  _arguments \
+    '(-i --interactive)'{-i,--interactive}'[ask before each destructive action]' \
+    '--offline[skip the network: no fetch, remote deletions or pull]' \
+    '(- *)'{-V,--version}'[print version and exit]' \
+    '(- *)--self-upgrade[fetch the latest version]' \
+    '(- *)--completion[print the tab-completion script]:shell:(bash zsh)' \
+    '(- *)'{-h,--help}'[show help]' \
+    '*:directory:_directories'
+}
+# git's own zsh completion, which Homebrew's git installs in place of zsh's,
+# calls _git_<command> in ksh emulation, with words holding the whole
+# command line but CURRENT counted from the subcommand.
+_git_tidy() {
+  emulate -L zsh
+  setopt "${_comp_options[@]}"
+  local -a words=("${(@)words[__git_cmd_idx+1,-1]}")
+  _git-tidy && _ret=0
+}
+case "${funcstack[@]:0:1}" in
+  _git-tidy) _git-tidy "$@" ;;
+  _git_tidy) _git_tidy "$@" ;;
+  *) compdef _git-tidy git-tidy ;;
+esac
+EOF
+      ;;
+    *)
+      echo "git-tidy: --completion takes bash or zsh" >&2
+      return 2
+      ;;
+  esac
+}
 
 orig_args=("$@")
 interactive=0
@@ -160,6 +225,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --self-upgrade)
       self_upgrade
+      exit $?
+      ;;
+    --completion)
+      print_completion "${2:-}"
       exit $?
       ;;
     -h|--help)

@@ -101,6 +101,9 @@ jobs:
 
             def install
               bin.install "git-tidy"
+              generate_completions_from_executable(bin/"git-tidy", "--completion", shells: [:bash, :zsh])
+              # git's own zsh completion, which Homebrew's git installs, calls _git_tidy.
+              zsh_completion.install_symlink "_git-tidy" => "_git_tidy"
             end
 
             test do

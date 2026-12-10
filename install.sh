@@ -54,6 +54,8 @@ if ! grep -q '^#!/usr/bin/env bash' < <(head -1 "$tmp"); then
 fi
 
 chmod +x "$tmp"
+fresh_install=true
+[[ -e "$TARGET" ]] && fresh_install=false
 mv "$tmp" "$TARGET"
 trap - EXIT
 
@@ -68,3 +70,16 @@ case ":$PATH:" in
     echo "  export PATH=\"$BINDIR:\$PATH\""
     ;;
 esac
+
+# The rc file that sets up completion, for the shells --completion covers.
+completion_shell="${SHELL##*/}"
+case "$completion_shell" in
+  zsh) rc='.zshrc, after compinit' ;;
+  bash) if [[ "$(uname)" == Darwin ]]; then rc='.bash_profile'; else rc='.bashrc'; fi ;;
+  *) rc='' ;;
+esac
+if [[ "$fresh_install" == true && -n "$rc" ]]; then
+  echo
+  echo "Tab completion: add this to ~/$rc:"
+  echo "  eval \"\$(git-tidy --completion $completion_shell)\""
+fi
