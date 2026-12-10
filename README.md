@@ -45,7 +45,7 @@ Each cleanup decision is configurable via `git config` (per repo, or `--global` 
 
 `tidy.local.worktreeDirs` is a colon-separated list of directories whose immediate children are treated as worktree folders for the detached-folder cleanup. Relative entries resolve against the main checkout (`.wt`, `worktrees`); absolute entries are used as-is (a centralized `~/worktrees/myrepo`). A configured value replaces the default rather than extending it. Point it only at dedicated worktree containers — anything under these directories that git doesn't list as a worktree is a removal candidate, though folders holding tracked files or unsaved work are never touched.
 
-`tidy.remote.branchScope` controls which origin branches are candidates: `tracked` (default) considers only branches some local branch tracks — i.e. yours — while `all` considers every branch on origin (for repos where you want one tidy run to sweep everything). Either way, a remote branch is left alone while a local branch is still building on it with unmerged work of its own, and deletion is lease-protected: if origin moved after git-tidy's fetch, the delete is refused rather than destroying the newer push. Before offering any remote deletion, git-tidy checks with a dry-run push that origin accepts pushes from you; on a clone of someone else's repository it skips the section in one line rather than asking about branches it cannot delete.
+`tidy.remote.branchScope` controls which origin branches are candidates: `tracked` (default) considers only branches some local branch tracks — i.e. yours — while `all` considers every branch on origin (for repos where you want one tidy run to sweep everything). Either way, a remote branch is left alone while a local branch is still building on it with unmerged work of its own, and deletion is lease-protected: if origin moved after git-tidy's fetch, the delete is refused rather than destroying the newer push.
 
 ```sh
 # Example: never touch origin, ask before removing worktrees
@@ -57,8 +57,6 @@ git config --get-regexp '^tidy\.'
 ```
 
 `-i` upgrades every configured `delete` to `prompt` for that run; `keep` stays `keep`.
-
-When a section would ask about two or more items, it lists them and asks once first: `[a]ll` acts on every one without further questions, `[n]one` (the default) leaves them all, and `[e]ach` asks y/N about each in turn.
 
 ## Install
 
