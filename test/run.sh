@@ -1064,8 +1064,8 @@ acc_status=0
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || acc_status=$?
 assert "tidy exits 0 without push access" test "$acc_status" -eq 0
 assert "remote cleanup skipped without push access" \
-  quiet grep "skipping 2 redundant remote branch(es) (cannot push to origin: " <<<"$out_acc"
-assert "  … printed as plain" printed_as plain "skipping 2 redundant remote branch"
+  quiet grep "skipping remote branch cleanup (cannot push to origin: " <<<"$out_acc"
+assert "  … printed as plain" printed_as plain "skipping remote branch cleanup (cannot push"
 assert_not "no delete attempted without push access" quiet grep "push failed" <<<"$out_acc"
 remote_heads="$(git ls-remote --heads "$sandbox/acc-origin.git")"
 assert "remote branches kept without push access" quiet grep "refs/heads/acc-two$" <<<"$remote_heads"
@@ -1076,8 +1076,8 @@ assert_not "local cleanup still ran without push access" \
 git -C "$acc" config remote.origin.pushurl "$sandbox/no-such-origin.git"
 out_acc="$( (cd "$acc" && run_tidy) 2>&1 )" || true
 assert "remote cleanup skipped when origin cannot be pushed to" \
-  quiet grep "skipping 2 redundant remote branch(es) (cannot push to origin: " <<<"$out_acc"
-assert "  … printed as attention" printed_as attention "skipping 2 redundant remote branch"
+  quiet grep "skipping remote branch cleanup (cannot push to origin: " <<<"$out_acc"
+assert "  … printed as attention" printed_as attention "skipping remote branch cleanup (cannot push"
 
 # --- several questions in a section: all / none / each first ---------------
 # Runs on a pseudo-terminal; answers are typed in order, one per question.

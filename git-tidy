@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.4.0"
+VERSION="2.4.1"
 
 print_usage() {
   cat <<'EOF'
@@ -955,13 +955,10 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
       ;;
   esac
 
-  redundant_remote=()
-  redundant_remote_via=()
-  # Scan even under keep — the summary line below keeps the held-back
-  # candidates observable.
   # Upstreams of local branches, newline-delimited for a substring test
   # (no associative arrays so this stays compatible with bash 3.2).
   tracked_upstreams=$'\n'"$(git for-each-ref --format='%(upstream:short)' refs/heads)"$'\n'
+  in_scope=()
   while IFS= read -r remote_ref; do
     name="${remote_ref#refs/remotes/origin/}"
     if [[ "$name" == "HEAD" || "$name" == "$default_branch" ]]; then
@@ -970,6 +967,33 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     if [[ "$remote_scope" == "tracked" && "$tracked_upstreams" != *$'\n'"origin/$name"$'\n'* ]]; then
       continue
     fi
+    in_scope+=("$name")
+  done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+
+  # Asked before the scan, which can take a GitHub lookup per branch: on a
+  # clone of someone else's repository every delete would be refused, so
+  # that work would be wasted. A dry run still connects and authenticates
+  # for a push. A refusal is expected there; any other failure (an expired
+  # token, the network) is worth a look. Under keep nothing is deleted,
+  # so nothing is asked.
+  push_err=""
+  if [[ "$remote_decision" != "keep" ]] && (( ${#in_scope[@]} > 0 )) \
+     && ! push_err="$(git push --dry-run origin ":refs/heads/${in_scope[0]}" 2>&1)"; then
+    line="==> skipping remote branch cleanup (cannot push to origin: ${push_err//$'\n'/ })"
+    if grep -qiE 'denied|403' <<<"$push_err"; then
+      heading "${line#==> }"
+    else
+      attention "$line"
+    fi
+    in_scope=()
+  fi
+
+  redundant_remote=()
+  redundant_remote_via=()
+  # Scan even under keep — the summary line below keeps the held-back
+  # candidates observable.
+  for name in ${in_scope[@]+"${in_scope[@]}"}; do
+    remote_ref="refs/remotes/origin/$name"
     if ! branch_redundant "$remote_ref"; then
       continue
     fi
@@ -989,23 +1013,10 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     fi
     redundant_remote+=("$name")
     redundant_remote_via+=("$via")
-  done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+  done
 
   if [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
     heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
-  elif (( ${#redundant_remote[@]} > 0 )) \
-       && ! err="$(git push --dry-run origin ":refs/heads/${redundant_remote[0]}" 2>&1)"; then
-    # Asked before anything is offered: on a clone of someone else's
-    # repository every delete would be refused, after a question each.
-    # A dry run still connects and authenticates for a push. A refusal
-    # is expected there; any other failure (an expired token, the
-    # network) is worth a look.
-    line="==> skipping ${#redundant_remote[@]} redundant remote branch(es) (cannot push to origin: ${err//$'\n'/ })"
-    if grep -qiE 'denied|403' <<<"$err"; then
-      heading "${line#==> }"
-    else
-      attention "$line"
-    fi
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     if [[ "$remote_decision" == "prompt" ]]; then

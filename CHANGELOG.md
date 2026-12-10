@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.1
+
+- When origin won't accept your pushes, remote branch cleanup is skipped before git-tidy works out which remote branches are redundant, rather than after. That work can mean a GitHub lookup per branch, so on a clone of someone else's repository with many branches it took half a minute or more for nothing. The line now reads `skipping remote branch cleanup (cannot push to origin: …)`, without a count.
+
 ## 2.4.0
 
 - Tab completion for bash and zsh, for both `git tidy` and `git-tidy`: options, the shell after `--completion`, and directories. Homebrew installs it; with the install script, add `eval "$(git-tidy --completion bash)"` (or `zsh`) to your shell's rc file, as the installer says on a fresh install.
