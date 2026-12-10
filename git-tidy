@@ -148,10 +148,10 @@ installer_prefix() {
   dirname "$dir"
 }
 
-# The tab-completion script for $1. The bash one defines _git_tidy, which
-# git's own completion calls for `git tidy`; the zsh one defines _git-tidy,
-# which zsh's _git calls, and works both from an fpath file (as Homebrew
-# installs it) and from eval.
+# The tab-completion script for $1, which works from eval and, for zsh, as
+# an fpath file named _git-tidy or _git_tidy (Homebrew installs both). Each
+# defines the function its shell's git completion calls for `git tidy`:
+# _git_tidy for git's own, _git-tidy for zsh's.
 print_completion() {
   case "${1:-}" in
     bash)
@@ -189,11 +189,20 @@ _git-tidy() {
     '(- *)'{-h,--help}'[show help]' \
     '*:directory:_directories'
 }
-if [[ "${funcstack[1]}" == _git-tidy ]]; then
-  _git-tidy "$@"
-else
-  compdef _git-tidy git-tidy
-fi
+# git's own zsh completion, which Homebrew's git installs in place of zsh's,
+# calls _git_<command> in ksh emulation, with words holding the whole
+# command line but CURRENT counted from the subcommand.
+_git_tidy() {
+  emulate -L zsh
+  setopt "${_comp_options[@]}"
+  local -a words=("${(@)words[__git_cmd_idx+1,-1]}")
+  _git-tidy && _ret=0
+}
+case "${funcstack[@]:0:1}" in
+  _git-tidy) _git-tidy "$@" ;;
+  _git_tidy) _git_tidy "$@" ;;
+  *) compdef _git-tidy git-tidy ;;
+esac
 EOF
       ;;
     *)
