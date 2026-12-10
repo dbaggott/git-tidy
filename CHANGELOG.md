@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.3
+
+- When origin refuses your pushes for lack of permission, the skip line is now just `skipping remote branch cleanup (no push access to origin)`, rather than repeating git's whole error. Any other push failure (an expired token, the network) still shows git's error.
+
 ## 2.4.2
 
 - When a worktree is kept because it has uncommitted changes, the line names one of the files: `skipped (worktree <path> has uncommitted changes, e.g. bin/git-tidy)`. It used to say only `not clean`, and `git status` inside the worktree shows a new folder as one line, so finding what was in the way took a few steps.

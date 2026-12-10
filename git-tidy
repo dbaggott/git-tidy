@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.4.2"
+VERSION="2.4.3"
 
 print_usage() {
   cat <<'EOF'
@@ -1028,13 +1028,13 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   fi
 
   if [[ "$push_access" == "no" ]]; then
-    # A refusal is expected on someone else's repository; any other
-    # failure (an expired token, the network) is worth a look.
-    line="==> skipping remote branch cleanup (cannot push to origin: ${push_err//$'\n'/ })"
+    # A refusal is expected on someone else's repository, and git's
+    # wording of it says nothing more; any other failure (an expired
+    # token, the network) is worth a look, with git's error.
     if grep -qiE 'denied|403' <<<"$push_err"; then
-      heading "${line#==> }"
+      heading "skipping remote branch cleanup (no push access to origin)"
     else
-      attention "$line"
+      attention "==> skipping remote branch cleanup (cannot push to origin: ${push_err//$'\n'/ })"
     fi
   elif [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
     heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
