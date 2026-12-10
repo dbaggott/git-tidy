@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0
+
+- Tab completion for bash and zsh, for both `git tidy` and `git-tidy`: options, the shell after `--completion`, and directories. Homebrew installs it; with the install script, add `eval "$(git-tidy --completion bash)"` (or `zsh`) to your shell's rc file, as the installer says on a fresh install.
+
 ## 2.3.0
 
 - The upgrade offer defaults to yes: `Upgrade now? [Y/n]`, and pressing return upgrades. Any answer other than `y` or `yes` declines.

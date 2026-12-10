@@ -54,11 +54,22 @@ if ! grep -q '^#!/usr/bin/env bash' < <(head -1 "$tmp"); then
 fi
 
 chmod +x "$tmp"
+fresh_install=true
+[[ -e "$TARGET" ]] && fresh_install=false
 mv "$tmp" "$TARGET"
 trap - EXIT
 
 installed_version="$("$TARGET" --version 2>/dev/null || echo 'git-tidy (unknown)')"
 echo "Installed: $TARGET ($installed_version)"
+
+if [[ "$fresh_install" == true ]]; then
+  case "${SHELL##*/}" in
+    zsh) rc='.zshrc, after compinit' completion_shell=zsh ;;
+    *) rc='.bashrc' completion_shell=bash ;;
+  esac
+  echo "Tab completion: add this to ~/$rc:"
+  echo "  eval \"\$(git-tidy --completion $completion_shell)\""
+fi
 
 case ":$PATH:" in
   *":$BINDIR:"*) ;;

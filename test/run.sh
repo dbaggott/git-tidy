@@ -1312,6 +1312,67 @@ assert "the original command runs again on the new copy, without a second offer"
   quiet grep "rerun as the new copy: 1 $up/notrepo" <<<"$out_up"
 assert "accepting records no decline" test ! -e "$up_cache/declined-upgrade"
 
+# --- --completion
+# Every option the parser accepts is offered by both scripts, so a new flag
+# can't ship without completion.
+parser_flags="$(sed -n '/^while \[\[ \$# -gt 0 \]\]; do$/,/^done$/p' "$tidy_dir/git-tidy" \
+  | sed -n 's/^ *\(-[-a-zA-Z|]*\)).*/\1/p' | tr '|' '\n')"
+completion_bash="$("$TIDY_BASH" "$tidy_dir/git-tidy" --completion bash)"
+completion_zsh="$("$TIDY_BASH" "$tidy_dir/git-tidy" --completion zsh)"
+assert "the drift guard reads one-line options" quiet grep -x -- --offline <<<"$parser_flags"
+assert "the drift guard reads multi-line options" quiet grep -x -- --self-upgrade <<<"$parser_flags"
+for flag in $parser_flags; do
+  assert "bash completion offers $flag" quiet grep -e "[^-a-z]${flag}[^-a-z]" <<<"$completion_bash"
+  assert "zsh completion offers $flag" quiet grep -e "[^-a-z]${flag}[^-a-z]" <<<"$completion_zsh"
+done
+assert_not "--completion without a shell fails" quiet "$TIDY_BASH" "$tidy_dir/git-tidy" --completion
+assert_not "--completion fish fails" quiet "$TIDY_BASH" "$tidy_dir/git-tidy" --completion fish
+
+# complete_as LINE: what the bash script offers for LINE, one per line, with
+# the cursor at its end. Through git's own completion when the line starts
+# with git and that is installed.
+mkdir -p "$sandbox/complete/dir one" "$sandbox/complete/dir2"
+touch "$sandbox/complete/file"
+git_completion=""
+for f in /opt/homebrew/etc/bash_completion.d/git-completion.bash \
+         /usr/share/bash-completion/completions/git; do
+  [[ -f "$f" ]] && { git_completion="$f"; break; }
+done
+complete_as() {
+  # shellcheck disable=SC2016 # the script expands in the child bash
+  (cd "$sandbox/complete" && GIT_COMPLETION="$git_completion" "$TIDY_BASH" -c '
+    [[ -n "$GIT_COMPLETION" ]] && source "$GIT_COMPLETION"
+    eval "$1"
+    COMP_LINE="$2" COMP_POINT=${#2}
+    read -ra COMP_WORDS <<<"$2"
+    [[ "$2" == *" " ]] && COMP_WORDS+=("")
+    COMP_CWORD=$(( ${#COMP_WORDS[@]} - 1 ))
+    if [[ "${COMP_WORDS[0]}" == git && -n "$GIT_COMPLETION" ]]; then
+      __git_wrap__git_main
+    else
+      _git_tidy
+    fi
+    printf "%s\n" "${COMPREPLY[@]}"' _ "$completion_bash" "$1")
+}
+assert "git-tidy --self-up completes" quiet grep -x -- "--self-upgrade " <<<"$(complete_as "git-tidy --self-up")"
+assert "git tidy --off completes" quiet grep -x -- "--offline " <<<"$(complete_as "git tidy --off")"
+long_offered="$(complete_as "git tidy --")"
+for flag in $parser_flags; do
+  [[ "$flag" == --* ]] || continue
+  assert "git tidy -- offers $flag" quiet grep -x -- "$flag " <<<"$long_offered"
+done
+assert "the shell after --completion completes" quiet grep -x "zsh " <<<"$(complete_as "git tidy --completion z")"
+assert "a directory argument offers directories" quiet grep -x "dir one" <<<"$(complete_as "git tidy -i d")"
+assert_not "  … and not files" quiet grep -x "file" <<<"$(complete_as "git tidy ")"
+if [[ -n "$git_completion" ]]; then
+  echo "ok: git tidy completed through $git_completion"
+else
+  echo "note: no git-completion.bash found; git tidy lines ran _git_tidy directly"
+fi
+if command -v zsh >/dev/null; then
+  assert "the zsh script parses" zsh -n <<<"$completion_zsh"
+fi
+
 if (( failures > 0 )); then
   echo "$failures test(s) failed"
   exit 1
