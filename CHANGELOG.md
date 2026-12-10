@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.2
+
+- When a worktree is kept because it holds unsaved work, the line names a file, as detached folders already do: `skipped (worktree <path> has unsaved work, e.g. bin/git-tidy)`. It used to say only `not clean`, and `git status` inside the worktree shows a new folder as one line, so finding what was in the way took a few steps.
+
 ## 2.4.1
 
 - When origin won't accept your pushes, remote branch cleanup is skipped before git-tidy asks GitHub which remote branches were merged, rather than after. Those lookups take one or more requests per branch, so on a clone of someone else's repository with many branches the skip used to wait half a minute or more. The line now reads `skipping remote branch cleanup (cannot push to origin: …)`, without a count, since the count is what the lookups were for.

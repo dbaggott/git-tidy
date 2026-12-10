@@ -246,7 +246,8 @@ git -C "$life/.worktrees/live-wt" commit -qm live-wt-work
 
 # dirty-wt: redundant branch, but unsaved work in its worktree — must survive
 git -C "$life" worktree add -q "$life/.worktrees/dirty-wt" -b dirty-wt "$branch"
-echo precious > "$life/.worktrees/dirty-wt/precious.txt"
+mkdir "$life/.worktrees/dirty-wt/notes"
+echo precious > "$life/.worktrees/dirty-wt/notes/precious.txt"
 
 # The server side: merge merged-plain, squash-merge squashed and swt, delete
 # gone-unmerged's remote branch, and add a merged branch nothing here tracks.
@@ -289,9 +290,9 @@ assert "  … printed as attention" printed_as attention "kept gone-unmerged (up
 
 assert "squash-merged worktree removed" test ! -e "$life/.worktrees/swt"
 assert "worktree with unmerged work kept" test -d "$life/.worktrees/live-wt"
-assert "dirty worktree kept" test -f "$life/.worktrees/dirty-wt/precious.txt"
-assert "dirty worktree reported" quiet grep "skipped (worktree .*dirty-wt not clean)" <<<"$out_life"
-assert "  … printed as attention" printed_as attention "skipped (worktree .*dirty-wt not clean)"
+assert "dirty worktree kept" test -f "$life/.worktrees/dirty-wt/notes/precious.txt"
+assert "dirty worktree reported" quiet grep "skipped (worktree .*dirty-wt has unsaved work, e.g. notes/precious.txt)" <<<"$out_life"
+assert "  … printed as attention" printed_as attention "skipped (worktree .*dirty-wt has unsaved work, e.g. notes/precious.txt)"
 assert "branch narration grouped per branch" quiet grep "^  swt:$" <<<"$out_life"
 swt_block="$(grep -A2 '^  swt:$' <<<"$out_life")"
 assert "worktree removal nests under the branch header" quiet grep "removed worktree" <<<"$swt_block"
@@ -575,7 +576,7 @@ assert "multi-DIR summary lists the repo's item under it" \
 assert "multi-DIR summary repeats the unsaved-work line" \
   test "$(grep -c "skipped .*abandoned (unsaved work, e.g. draft.txt)" <<<"$out_multi")" -eq 2
 assert "multi-DIR summary names the branch an indented line sits under" \
-  quiet grep -x "  merged-wt: skipped (worktree .*/merged-wt not clean)" <<<"$out_multi"
+  quiet grep -x "  merged-wt: skipped (worktree .*/merged-wt has unsaved work, e.g. scratch.txt)" <<<"$out_multi"
 
 missing_status=0
 out_missing="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/a" "$sandbox/nope" 2>&1)" || missing_status=$?

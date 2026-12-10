@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.4.1"
+VERSION="2.4.2"
 
 print_usage() {
   cat <<'EOF'
@@ -1142,11 +1142,13 @@ if [[ -n "$merge_target" ]]; then
     # keep-worktree (a keep gate holds it back), or why it is skipped.
     local_wt=()
     local_plan=()
+    local_unsaved=()
     to_ask=()
     for branch in "${redundant_local[@]}"; do
       wt="$(worktree_for "$branch")"
       plan="plain"
       ask=0
+      first_dirty=""
       if [[ -n "$wt" ]]; then
         wt_canon="$(canonical_dir "$wt")" || wt_canon="$wt"
         if [[ -n "$main_repo_dir" && "$wt_canon" == "$main_repo_dir" ]]; then
@@ -1167,7 +1169,7 @@ if [[ -n "$merge_target" ]]; then
           plan="keep-worktree"
         elif [[ "$cwd_canon" == "$wt_canon" || "$cwd_canon" == "$wt_canon"/* ]]; then
           plan="secondary-current"
-        elif [[ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]]; then
+        elif first_dirty="$(git -C "$wt" status --porcelain -uall 2>/dev/null | head -1)"; [[ -n "$first_dirty" ]]; then
           plan="secondary-dirty"
         else
           plan="secondary"
@@ -1188,6 +1190,7 @@ if [[ -n "$merge_target" ]]; then
       fi
       local_wt+=("$wt")
       local_plan+=("$plan")
+      local_unsaved+=("${first_dirty:3}")
       (( ask )) && to_ask+=("$to_ask_item")
     done
     if [[ "$local_decision" == "prompt" || "$worktree_decision" == "prompt" ]]; then
@@ -1254,7 +1257,7 @@ if [[ -n "$merge_target" ]]; then
           ;;
         secondary-dirty)
           announce_branch "$branch"
-          attention "    skipped (worktree $wt not clean)"
+          attention "    skipped (worktree $wt has unsaved work, e.g. ${local_unsaved[$i]})"
           continue
           ;;
         secondary)
