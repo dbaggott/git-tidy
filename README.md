@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh |
 git tidy                                # tidy current repo
 git tidy ~/git                          # tidy all repos under ~/git
 git tidy ~/git/macelium ~/git/aws-use   # tidy the specified repos 
-git tidy -i                             # for before you learn to trust it
+git tidy -i                             # interactive with prompts (for before you learn to trust it)
 ```
 
 ## Configuration
