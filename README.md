@@ -25,14 +25,14 @@ $ git tidy
 
 ## Install
 
-### Homebrew (macOS)
+On macOS with Homebrew:
 
 ```sh
 brew tap dbaggott/tap
 brew install git-tidy
 ```
 
-### Script (Linux / macOS without Homebrew)
+On Linux (or macOS without Homebrew):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh | bash
@@ -44,7 +44,7 @@ curl -fsSL https://raw.githubusercontent.com/dbaggott/git-tidy/main/install.sh |
 git tidy                                # tidy current repo
 git tidy ~/git                          # tidy all repos under ~/git
 git tidy ~/git/macelium ~/git/aws-use   # tidy the specified repos 
-git tidy -i                             # prompt before each destructive action
+git tidy -i                             # for before you learn to trust it
 ```
 
 ## Configuration
