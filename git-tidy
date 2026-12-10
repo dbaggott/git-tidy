@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.4.0"
+VERSION="2.4.1"
 
 print_usage() {
   cat <<'EOF'
@@ -886,6 +886,9 @@ github_lookup_available() {
 # split on the unit separator: a whitespace IFS would collapse an empty
 # field and shift the rest.
 github_pr_memo=$'\n'
+# A command run before each lookup that misses the memo; when it fails,
+# the lookup is not made and the tip counts as unaccounted for.
+github_lookup_gate=""
 github_merged_pr() {
   local ref="$1" oid url rest prs pr_url head_sha pr_state
   github_lookup_available || return 1
@@ -895,6 +898,9 @@ github_merged_pr() {
     url="${rest%%$'\n'*}"
   else
     url=""
+    if [[ -n "$github_lookup_gate" ]] && ! "$github_lookup_gate"; then
+      return 1
+    fi
     prs="$(gh api --paginate "repos/{owner}/{repo}/commits/$oid/pulls" \
              --jq '.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")' \
              2>/dev/null || true)"
@@ -955,6 +961,28 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
       ;;
   esac
 
+  # Push access is asked with a dry run, which still connects and
+  # authenticates for a push, before anything is offered (on a clone of
+  # someone else's repository every delete would be refused) and before
+  # the scan's first GitHub lookup, so a refused push doesn't wait on
+  # lookups whose answer it would throw away. Not asked under keep, which
+  # deletes nothing, nor when the scan needs no lookup and finds nothing.
+  push_access=""
+  push_probe_branch=""
+  remote_push_gate() {
+    if [[ -z "$push_access" ]]; then
+      if push_err="$(git push --dry-run origin ":refs/heads/$push_probe_branch" 2>&1)"; then
+        push_access="yes"
+      else
+        push_access="no"
+      fi
+    fi
+    [[ "$push_access" == "yes" ]]
+  }
+  if [[ "$remote_decision" != "keep" ]]; then
+    github_lookup_gate=remote_push_gate
+  fi
+
   redundant_remote=()
   redundant_remote_via=()
   # Scan even under keep — the summary line below keeps the held-back
@@ -970,7 +998,9 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     if [[ "$remote_scope" == "tracked" && "$tracked_upstreams" != *$'\n'"origin/$name"$'\n'* ]]; then
       continue
     fi
+    push_probe_branch="$name"
     if ! branch_redundant "$remote_ref"; then
+      [[ "$push_access" == "no" ]] && break
       continue
     fi
     via="$branch_redundant_via"
@@ -984,28 +1014,30 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
         break
       fi
     done < <(git for-each-ref --format='%(refname:short)%09%(upstream:short)' refs/heads)
+    [[ "$push_access" == "no" ]] && break
     if (( in_use )); then
       continue
     fi
     redundant_remote+=("$name")
     redundant_remote_via+=("$via")
   done < <(git for-each-ref --format='%(refname)' refs/remotes/origin)
+  github_lookup_gate=""
+  if [[ "$remote_decision" != "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
+    push_probe_branch="${redundant_remote[0]}"
+    remote_push_gate || true
+  fi
 
-  if [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
-    heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
-  elif (( ${#redundant_remote[@]} > 0 )) \
-       && ! err="$(git push --dry-run origin ":refs/heads/${redundant_remote[0]}" 2>&1)"; then
-    # Asked before anything is offered: on a clone of someone else's
-    # repository every delete would be refused, after a question each.
-    # A dry run still connects and authenticates for a push. A refusal
-    # is expected there; any other failure (an expired token, the
-    # network) is worth a look.
-    line="==> skipping ${#redundant_remote[@]} redundant remote branch(es) (cannot push to origin: ${err//$'\n'/ })"
-    if grep -qiE 'denied|403' <<<"$err"; then
+  if [[ "$push_access" == "no" ]]; then
+    # A refusal is expected on someone else's repository; any other
+    # failure (an expired token, the network) is worth a look.
+    line="==> skipping remote branch cleanup (cannot push to origin: ${push_err//$'\n'/ })"
+    if grep -qiE 'denied|403' <<<"$push_err"; then
       heading "${line#==> }"
     else
       attention "$line"
     fi
+  elif [[ "$remote_decision" == "keep" ]] && (( ${#redundant_remote[@]} > 0 )); then
+    heading "keeping ${#redundant_remote[@]} redundant remote branch(es) (tidy.remote.branches keep)"
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     if [[ "$remote_decision" == "prompt" ]]; then
