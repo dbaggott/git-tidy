@@ -1216,7 +1216,7 @@ assert "run went on past the offer" quiet grep "not a git repository" <<<"$out_u
 
 out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert "newer cached release offered" offered "$out_up"
-assert "offer names both versions" quiet grep "git-tidy 99.0.0 is available (you have " <<<"$out_up"
+assert "offer names both versions" quiet grep "git-tidy upgrade from .* -> 99.0.0 is available" <<<"$out_up"
 assert "declining is recorded" quiet grep " 99.0.0$" "$up_cache/declined-upgrade"
 assert "run went on after declining" quiet grep "not a git repository" <<<"$out_up"
 
@@ -1300,7 +1300,8 @@ assert "an upgrade that changed nothing says so" \
 assert "  … and holds off asking" quiet grep " 99.0.0$" "$up_cache/declined-upgrade"
 assert "  … and the run goes on" quiet grep "no git repositories under: $up/notrepo" <<<"$out_up"
 rm -f "$up_cache/declined-upgrade"
-out_up="$(PATH="$up/stubbin:$PATH" at_terminal "y" "$TIDY_BASH" "$up/homebrew/bin/git-tidy" "$up/notrepo")"
+# An empty answer, return alone, takes the default: upgrade.
+out_up="$(PATH="$up/stubbin:$PATH" at_terminal "" "$TIDY_BASH" "$up/homebrew/bin/git-tidy" "$up/notrepo")"
 assert "accepting upgrades through brew" quiet grep "brew-stub: upgrade git-tidy" <<<"$out_up"
 assert "the original command runs again on the new copy, without a second offer" \
   quiet grep "rerun as the new copy: 1 $up/notrepo" <<<"$out_up"
