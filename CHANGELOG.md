@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+
+- The upgrade offer defaults to yes: `Upgrade now? [Y/n]`, and pressing return upgrades. Any answer other than `y` or `yes` declines.
+- The offer reads `git-tidy upgrade from <yours> -> <latest> is available`, followed by the changelog link.
+
 ## 2.2.0
 
 - Skips remote branch cleanup, in one line, when origin won't accept your pushes (a clone of someone else's repository), rather than offering or attempting deletes that would all be refused.
