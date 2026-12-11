@@ -2,6 +2,13 @@
 
 <!-- releases below -->
 
+## 2.4.6 — 2026-12-11
+
+- `git tidy DIR` that finds a single repository no longer ends with a
+  "needs attention" summary repeating that repository's output. The summary
+  still closes a run over several repositories, and one where a DIR was
+  missing.
+
 ## 2.4.5 — 2026-12-11
 
 - A branch kept because its upstream is gone now names the open GitHub PR
