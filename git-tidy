@@ -9,7 +9,7 @@ set -euo pipefail
 # Relative cds below must resolve against the working directory.
 unset CDPATH
 
-VERSION="2.4.4"
+VERSION="2.4.5"
 
 print_usage() {
   cat <<'EOF'

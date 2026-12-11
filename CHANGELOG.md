@@ -2,6 +2,14 @@
 
 <!-- releases below -->
 
+## 2.4.5 — 2026-12-11
+
+- A branch kept because its upstream is gone now names the open GitHub PR
+  its tip heads, when there is one: `kept <branch> (upstream gone; heads
+  open PR <url>)`. That happens when the work was pushed under another
+  name; such a branch no longer counts toward a multi-repo run's "needs
+  attention" summary, since its work is in review.
+
 ## 2.4.4 — 2026-12-11
 
 - A release's GitHub Release notes are now its `CHANGELOG.md` section, rather than a generated list of pull requests.
