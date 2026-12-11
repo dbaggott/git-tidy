@@ -5,8 +5,24 @@ on:
   push:
     branches: [main]
 
+# A newer push to a pull request supersedes its older run, so that one is
+# cancelled. A push to main is a group of its own: GitHub holds one pending run
+# per group, so a shared group would drop the middle of a burst of merges.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# On the release PR and its merge, which change only the version and the
+# changelog, the jobs that test code skip and the jobs that check files run:
+# the release-pr workflow waits for main's run on the code it releases
+# instead. The release PR is told by its author, release_author in
+# .github/release.conf, which .github/changelog-check.sh checks is the login
+# below, and its merge by its message.
 jobs:
   test:
+    if: >-
+      github.event.pull_request.user.login != 'git-tidy-dbaggott[bot]'
+      && !startsWith(github.event.head_commit.message, 'auto: release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -17,6 +33,9 @@ jobs:
   # with git-tidy under /bin/bash so 3.2 compatibility is gated, not just
   # promised. (shellcheck already runs in the ubuntu job.)
   test-bash32:
+    if: >-
+      github.event.pull_request.user.login != 'git-tidy-dbaggott[bot]'
+      && !startsWith(github.event.head_commit.message, 'auto: release')
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -42,6 +61,9 @@ jobs:
         run: .github/changelog-check.sh ${BASE:+"$BASE" "$AUTHOR"}
 
   smoke:
+    if: >-
+      github.event.pull_request.user.login != 'git-tidy-dbaggott[bot]'
+      && !startsWith(github.event.head_commit.message, 'auto: release')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
