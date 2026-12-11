@@ -1,0 +1,1 @@
+- After an upgrade, git-tidy checks for a newer release on its next run instead of waiting up to a day, so a release that follows soon after is offered sooner.
