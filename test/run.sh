@@ -827,8 +827,10 @@ assert "branch heading an open PR kept though a merged PR holds it" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-feeder
 assert "kept gone-upstream branch names the open PR it heads" \
   quiet grep -F "kept ghx-feeder (upstream gone; heads open PR $pr80)" <<<"$out_ghx"
+assert "  … printed as plain" printed_as plain "kept ghx-feeder"
 assert "kept gone-upstream branch with no open PR keeps the plain line" \
   quiet grep -Fx "  kept ghx-onward (upstream gone)" <<<"$out_ghx"
+assert "  … printed as attention" printed_as attention "kept ghx-onward (upstream gone)"
 assert "branch with work on top of a merged PR's head kept" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-onward
 
