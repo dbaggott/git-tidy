@@ -24,8 +24,8 @@ With DIRs:   tidies every repository at or under each DIR, e.g.
              git tidy ~/git/*  or  git tidy ~/git/app ~/git/infra
              Hidden directories are not searched, leaving vendored
              checkouts and tool caches alone. With more than one
-             repository, ends with a summary of what needs attention
-             in each.
+             repository, or a missing DIR, ends with a summary of
+             what needs attention in each.
 
 Each run: git fetch --all --prune and git worktree prune; remove
 detached folders left under .worktree[s]/; delete redundant branches on
