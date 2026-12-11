@@ -2,6 +2,10 @@
 
 <!-- releases below -->
 
+## 2.4.4 — 2026-12-11
+
+- A release's GitHub Release notes are now its `CHANGELOG.md` section, rather than a generated list of pull requests.
+
 ## 2.4.3
 
 - When origin refuses your pushes for lack of permission, the skip line is now `skipping remote branch cleanup (no push access to origin as <account>)`, naming the account that was refused, rather than repeating git's whole error. Any other push failure (an expired token, an ssh key that isn't loaded, the network) still shows git's error and is listed for attention; an ssh `Permission denied (publickey)` used to be mistaken for a refusal.
