@@ -550,8 +550,9 @@ out_rec="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$tree" 2>&1)" || rec_status=$?
 assert "recursive tidy exits 0" test "$rec_status" -eq 0
 assert "recursive tidy visits the plain repo" quiet grep -xF "### $tree/app" <<<"$out_rec"
 assert_not "repo under a hidden directory not visited" quiet grep -F vendored <<<"$out_rec"
-assert "recursive tidy summarizes a clean run" \
-  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_rec"
+assert_not "a single repository gets no summary" quiet grep -F "attention" <<<"$out_rec"
+assert "a single repository's output ends on its own last line" \
+  test "$(tail -n1 <<<"$out_rec")" = "==> done"
 assert_not "no color when stdout is not a terminal" quiet grep -F $'\033[' <<<"$out_rec"
 
 # --- several DIRs: each tidied once, plain files skipped, attention summarized
@@ -567,6 +568,9 @@ echo scratch > "$multi/b/.worktrees/merged-wt/scratch.txt"
 multi_status=0
 out_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi"/* "$multi/a" 2>&1)" || multi_status=$?
 assert "multi-DIR tidy exits 0" test "$multi_status" -eq 0
+assert "multi-DIR summary on a clean run" \
+  quiet grep -F "nothing needs attention in 2 repositories" \
+  < <("$TIDY_BASH" "$tidy_dir/git-tidy" "$multi/a" "$tree" 2>&1)
 assert "multi-DIR tidy visits each repo once" \
   test "$(sed "/^==> needs attention/q" <<<"$out_multi" | grep -cE "^### $multi/(a|b)\$")" -eq 2
 assert "multi-DIR summary counts repos needing attention" \
@@ -594,7 +598,7 @@ out_fresh="$( (cd "$fresh" && run_tidy) 2>&1 )" || fresh_status=$?
 assert "tidy exits 0 in a repo with no commits" test "$fresh_status" -eq 0
 assert "no default branch reported" \
   quiet grep -F "==> skipping branch cleanup and sync (no default branch:" <<<"$out_fresh"
-out_fresh_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/fresh-tree" 2>&1)" || true
+out_fresh_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/fresh-tree" "$tree" 2>&1)" || true
 assert "no default branch lands in the attention summary" \
   quiet grep -xF "  skipping branch cleanup and sync (no default branch: origin/HEAD is unset and there is no local main or master)" \
   < <(sed -n "/^==> needs attention/,\$p" <<<"$out_fresh_multi")
@@ -604,15 +608,15 @@ held="$sandbox/held-tree/held"
 git clone -q "$sandbox/origin.git" "$held" 2>/dev/null
 git -C "$held" switch -qc parked
 git -C "$held" worktree add -q "$held/.worktrees/default-wt" "$branch"
-out_held="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" 2>&1)" || true
+out_held="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" "$tree" 2>&1)" || true
 assert "default branch held elsewhere lands in the attention summary" \
   quiet grep -x "  skipping sync to $branch (on parked: $branch checked out at .*default-wt)" \
   < <(sed -n "/^==> needs attention/,\$p" <<<"$out_held")
 git -C "$held" worktree remove "$held/.worktrees/default-wt"
 git -C "$held" commit -q --allow-empty -m wip
-out_wip="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" 2>&1)" || true
+out_wip="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$sandbox/held-tree" "$tree" 2>&1)" || true
 assert "unpushed work in progress needs no attention" \
-  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_wip"
+  quiet grep -F "nothing needs attention in 2 repositories" <<<"$out_wip"
 
 # --- color: color.tidy=always colors attention yellow even when piped --------
 out_color="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.tidy GIT_CONFIG_VALUE_0=always \
@@ -666,9 +670,9 @@ assert "branch with unique work kept in remote-less repo" \
 assert "sync skip reported without origin" \
   quiet grep "skipping sync to main (cannot compare HEAD to origin/main)" <<<"$out_solo"
 assert "  … printed as plain" printed_as plain "skipping sync to main (cannot compare HEAD to origin/main)"
-out_solo_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$solo" 2>&1)" || true
+out_solo_multi="$("$TIDY_BASH" "$tidy_dir/git-tidy" "$solo" "$tree" 2>&1)" || true
 assert "a repo without origin needs no attention for its sync skip" \
-  quiet grep -F "nothing needs attention in 1 repository" <<<"$out_solo_multi"
+  quiet grep -F "nothing needs attention in 2 repositories" <<<"$out_solo_multi"
 
 # --- GitHub PR lookup vouches for conflict-stranded squash-merged branches ---
 ghx="$sandbox/ghx"
