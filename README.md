@@ -84,7 +84,7 @@ make install                        # installs to ~/.local/bin
 
 ### Releasing
 
-Bump `VERSION=` in the `git-tidy` script, add a matching section at the top of [`CHANGELOG.md`](CHANGELOG.md), and merge to `main`. CI tags the commit `v<VERSION>`, publishes a GitHub Release with generated notes, and updates the Homebrew tap formula.
+A PR that changes what users get adds a changelog fragment ([`changelog.d/README.md`](changelog.d/README.md)). After it merges to `main`, the `release-pr` workflow takes the next version, writes it to `VERSION=` in the `git-tidy` script, folds the fragments into [`CHANGELOG.md`](CHANGELOG.md), and opens a release PR that merges itself once CI passes. That merge is the release: CI tags the commit `v<VERSION>`, publishes a GitHub Release with generated notes, and updates the Homebrew tap formula.
 
 </details>
 

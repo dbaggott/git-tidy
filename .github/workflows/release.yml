@@ -1,6 +1,7 @@
 name: release
 
-# A merge to main that bumps VERSION= in the git-tidy script IS a release:
+# A merge to main that bumps VERSION= in the git-tidy script, which only
+# release-pr.yml's release PR does, IS a release:
 # this workflow tags the commit v<VERSION>, publishes a GitHub Release with
 # generated notes, and updates the Homebrew tap formula. Pushes that don't
 # change VERSION (or re-runs after a release) find the tag already present
