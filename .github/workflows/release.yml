@@ -1,6 +1,7 @@
 name: release
 
-# A merge to main that bumps VERSION= in the git-tidy script IS a release:
+# A merge to main that bumps VERSION= in the git-tidy script, which only
+# release-pr.yml's release PR does, IS a release:
 # this workflow tags the commit v<VERSION>, publishes a GitHub Release with
 # generated notes, and updates the Homebrew tap formula. Pushes that don't
 # change VERSION (or re-runs after a release) find the tag already present
@@ -34,7 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout git-tidy
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Read script version and check for existing tag
         id: meta
@@ -75,7 +76,7 @@ jobs:
 
       - name: Checkout homebrew-tap
         if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: dbaggott/homebrew-tap
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
