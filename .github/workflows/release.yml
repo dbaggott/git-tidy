@@ -2,17 +2,24 @@ name: release
 
 # A merge to main that bumps VERSION= in the git-tidy script, which only
 # release-pr.yml's release PR does, IS a release:
-# this workflow tags the commit v<VERSION>, publishes a GitHub Release whose
-# notes are the version's CHANGELOG.md section (.github/release-notes.sh), and
-# updates the Homebrew tap formula. Pushes that don't
-# change VERSION (or re-runs after a release) find the tag already present
-# and skip the tag/release step. Tagging, releasing, and the tap update
+# this workflow tags the commit that set VERSION v<VERSION>, publishes a
+# GitHub Release whose notes are the version's CHANGELOG.md section
+# (.github/release-notes.sh), and updates the Homebrew tap formula. Pushes
+# that don't change VERSION (or re-runs after a release) find the tag already
+# present and skip the tag/release step. Tagging, releasing, and the tap update
 # live in one workflow because tags created with the workflow's
 # GITHUB_TOKEN do not trigger other workflows.
 #
 # workflow_dispatch (main only) re-runs the sha + tap steps against the
 # existing release, recovering a release-created-but-tap-push-failed run;
 # it is idempotent when the tap is already current.
+#
+# No concurrency group: GitHub keeps one pending run per group, so a burst of
+# merges would lose a run, and with it a version's release. Instead every step
+# is safe alongside another run. Any change to the script starts a run, but
+# each run of a version releases the commit that set it, a release a
+# concurrent run just made counts as done, and the formula is written only
+# when the tap holds an older version, so the tap never moves backwards.
 
 on:
   push:
@@ -23,12 +30,6 @@ on:
 permissions:
   contents: write
 
-# Serialize runs: two quick merges must not both see "no tag" and race to
-# create the same release.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   release:
     # Dispatch can target any branch; only ever release from main.
@@ -37,6 +38,9 @@ jobs:
     steps:
       - name: Checkout git-tidy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history that says which commit set the version.
+          fetch-depth: 0
 
       - name: Read script version and check for existing tag
         id: meta
@@ -61,13 +65,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
+          # The newest commit that changed how often the version line appears
+          # is the one that set it, whichever commit started this run.
+          set_at="$(git log -1 --format=%H --pickaxe-regex -S"^VERSION=\"${VERSION//./\\.}\"\$" -- git-tidy)"
           .github/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
-          gh release create "${{ steps.meta.outputs.tag }}" \
+          gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "${{ steps.meta.outputs.tag }}" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+            --target "$set_at" \
+            --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" ||
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
       - name: Compute tarball SHA256
         if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
@@ -85,17 +94,32 @@ jobs:
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
           path: tap
 
-      - name: Update formula
+      - name: Write the formula and push it
         if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
+        working-directory: tap
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           TAG:     ${{ steps.meta.outputs.tag }}
           SHA256:  ${{ steps.sha.outputs.sha256 }}
         run: |
-          mkdir -p tap/Formula
-          # No explicit `version` line: brew infers it from the tag in the
-          # url, and `brew audit` flags a derivable version as redundant.
-          cat >tap/Formula/git-tidy.rb <<RUBY
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p Formula
+          # A push another release's run beat is retried from the tap's new
+          # tip, writing the formula again; a rebase would conflict, since
+          # both rewrite the same lines.
+          for attempt in 1 2 3 4 5; do
+            # The version the tap has is in its first url line; none is older.
+            current=""
+            [[ ! -f Formula/git-tidy.rb ]] ||
+              current="$(sed -nE '/^[[:space:]]*url /{s#.*/v([0-9]+\.[0-9]+\.[0-9]+).*#\1#p;q;}' Formula/git-tidy.rb)"
+            if [[ -n $current && $(printf '%s\n' "$current" "$VERSION" | sort -V | tail -1) == "$current" ]]; then
+              echo "The tap already has git-tidy $current, not older than $VERSION; leaving it."
+              exit 0
+            fi
+            # No explicit `version` line: brew infers it from the tag in the
+            # url, and `brew audit` flags a derivable version as redundant.
+            cat >Formula/git-tidy.rb <<RUBY
           class GitTidy < Formula
             desc "Clean up git worktrees, stale branches, and pack objects"
             homepage "https://github.com/dbaggott/git-tidy"
@@ -115,17 +139,12 @@ jobs:
             end
           end
           RUBY
-
-      - name: Commit and push formula
-        if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
-        working-directory: tap
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/git-tidy.rb
-          if git diff --staged --quiet; then
-            echo "No formula changes; skipping commit."
-            exit 0
-          fi
-          git commit -m "git-tidy ${{ steps.meta.outputs.tag }}"
-          git push
+            git add Formula/git-tidy.rb
+            git commit -m "git-tidy $TAG"
+            git push && exit 0
+            echo "Push $attempt was rejected; checking again from the tap's new tip."
+            git fetch origin
+            git reset --hard '@{u}'
+          done
+          echo "::error::Could not push the formula to the tap in 5 attempts."
+          exit 1
