@@ -39,8 +39,8 @@ rebase-merged (detected by content; needs git >= 2.38) — or kept by a
 merged GitHub PR whose history contains the branch's tip, unless an
 open PR heads that tip (needs the gh CLI and a github.com origin).
 Everything else is left alone: branches with unmerged work (reported
-when their upstream is gone), worktrees with uncommitted changes, and
-folders holding unsaved files.
+when their upstream is gone, with the open PR the tip heads, if any),
+worktrees with uncommitted changes, and folders holding unsaved files.
 
 Options:
   -i, --interactive   Ask before each destructive action. A section
@@ -833,12 +833,13 @@ fi
 # stale squash-merged branch from live conflicting work. A merged PR that
 # the branch tip heads settles it, asked through whichever supported
 # hosting-provider CLI matches the origin host (currently gh for
-# github.com). Installing and authenticating the CLI is the opt-in;
-# without one the gate stays closed silently — so on a squash-merging repo,
-# where this lookup is the only thing that reclaims conflict-stranded
-# branches, no gh means merged branches simply accumulate.
+# github.com). The same lookup names the open PR a kept branch's tip heads.
+# Installing and authenticating the CLI is the opt-in; without one the
+# gate stays closed silently — so on a squash-merging repo, where this
+# lookup is the only thing that reclaims conflict-stranded branches, no gh
+# means merged branches simply accumulate.
 
-github_lookup_state=""  # probed lazily on the first conflict: "yes" / "no"
+github_lookup_state=""  # probed lazily on the first lookup: "yes" / "no"
 github_lookup_available() {
   if [[ -z "$github_lookup_state" ]]; then
     github_lookup_state="no"
@@ -862,6 +863,59 @@ github_lookup_available() {
   [[ "$github_lookup_state" == "yes" ]]
 }
 
+# The PRs GitHub associates with ref $1's tip, one "url<US>head-sha<US>state"
+# line each (state open, closed or merged), into github_tip_prs, and the
+# tip's OID into github_tip_oid. Returns 1 when the lookup is unavailable,
+# gated off, or fails. Memoized per tip OID; a failed lookup is not, so it
+# reads as unanswered rather than as "no PRs".
+#
+# The lookup keys on the commit, not the branch name, so a branch fetched
+# under a name of its own (`prNNN` for a head of `feat-x`) still resolves,
+# and the memo depends on nothing but the OID it is keyed by. The commits
+# API lists PRs associated with the commit in no guaranteed order — hence
+# --paginate. Fields are split on the unit separator: a whitespace IFS
+# would collapse an empty field and shift the rest. The memo joins a tip's
+# lines with the record separator so each entry stays on one line.
+github_prs_memo=$'\n'
+# A command run before each lookup that misses the memo; when it fails,
+# the lookup is not made and the tip counts as unaccounted for.
+github_lookup_gate=""
+github_tip_prs() {
+  local ref="$1" rest
+  github_tip_prs=""
+  github_tip_oid=""
+  github_lookup_available || return 1
+  github_tip_oid="$(git rev-parse "$ref" 2>/dev/null)" || return 1
+  if [[ "$github_prs_memo" == *$'\n'"$github_tip_oid="* ]]; then
+    rest="${github_prs_memo#*$'\n'"$github_tip_oid="}"
+    rest="${rest%%$'\n'*}"
+    github_tip_prs="${rest//$'\x1e'/$'\n'}"
+    return 0
+  fi
+  if [[ -n "$github_lookup_gate" ]] && ! "$github_lookup_gate"; then
+    return 1
+  fi
+  github_tip_prs="$(gh api --paginate "repos/{owner}/{repo}/commits/$github_tip_oid/pulls" \
+                      --jq '.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")' \
+                      2>/dev/null)" || return 1
+  github_prs_memo="$github_prs_memo$github_tip_oid=${github_tip_prs//$'\n'/$'\x1e'}"$'\n'
+}
+
+# Does ref $1's tip head an open GitHub PR? On a match, sets
+# github_open_pr_url and returns 0.
+github_open_pr() {
+  local pr_url head_sha pr_state
+  github_open_pr_url=""
+  github_tip_prs "$1" || return 1
+  while IFS=$'\x1f' read -r pr_url head_sha pr_state; do
+    if [[ "$pr_state" == "open" && "$head_sha" == "$github_tip_oid" ]]; then
+      github_open_pr_url="$pr_url"
+      return 0
+    fi
+  done <<<"$github_tip_prs"
+  return 1
+}
+
 # Does a merged GitHub PR account for ref $1's tip? On a match, sets
 # branch_redundant_via to a citation and returns 0. Memoized per tip OID.
 #
@@ -876,58 +930,40 @@ github_lookup_available() {
 # A tip that heads an open PR is live work, whatever merged PR also holds
 # it: deleting it on origin would close that PR.
 #
-# The lookup keys on the commit, not the branch name, so a branch fetched
-# under a name of its own (`prNNN` for a head of `feat-x`) still resolves,
-# and the memo depends on nothing but the OID it is keyed by. The commits
-# API lists PRs associated with the commit in no guaranteed order — hence
-# --paginate — and its documentation does not promise what "associated"
-# means for a commit off the default branch, so ancestry is confirmed with
-# the compare API rather than inferred from the association. Fields are
-# split on the unit separator: a whitespace IFS would collapse an empty
-# field and shift the rest.
-github_pr_memo=$'\n'
-# A command run before each lookup that misses the memo; when it fails,
-# the lookup is not made and the tip counts as unaccounted for.
-github_lookup_gate=""
+# The commits API's documentation does not promise what "associated" means
+# for a commit off the default branch, so ancestry is confirmed with the
+# compare API rather than inferred from the association.
+github_merged_memo=$'\n'
 github_merged_pr() {
-  local ref="$1" oid url rest prs pr_url head_sha pr_state
-  github_lookup_available || return 1
-  oid="$(git rev-parse "$ref" 2>/dev/null)" || return 1
-  if [[ "$github_pr_memo" == *$'\n'"$oid="* ]]; then
-    rest="${github_pr_memo#*$'\n'"$oid="}"
+  local ref="$1" url rest pr_url head_sha pr_state
+  github_tip_prs "$ref" || return 1
+  if github_open_pr "$ref"; then
+    return 1
+  fi
+  if [[ "$github_merged_memo" == *$'\n'"$github_tip_oid="* ]]; then
+    rest="${github_merged_memo#*$'\n'"$github_tip_oid="}"
     url="${rest%%$'\n'*}"
   else
     url=""
-    if [[ -n "$github_lookup_gate" ]] && ! "$github_lookup_gate"; then
-      return 1
-    fi
-    prs="$(gh api --paginate "repos/{owner}/{repo}/commits/$oid/pulls" \
-             --jq '.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")' \
-             2>/dev/null || true)"
-    if [[ $'\n'"$prs"$'\n' != *$'\x1f'"$oid"$'\x1fopen\n'* ]]; then
-      while IFS=$'\x1f' read -r pr_url head_sha pr_state; do
-        [[ "$pr_state" == "merged" && -n "$head_sha" ]] || continue
-        if [[ "$head_sha" == "$oid" ]] || [[ "$(gh api "repos/{owner}/{repo}/compare/$oid...$head_sha" \
-                                                 --jq .status 2>/dev/null || true)" == "ahead" ]]; then
-          url="$pr_url"
-          break
-        fi
-      done <<<"$prs"
-    fi
-    github_pr_memo="$github_pr_memo$oid=$url"$'\n'
+    while IFS=$'\x1f' read -r pr_url head_sha pr_state; do
+      [[ "$pr_state" == "merged" && -n "$head_sha" ]] || continue
+      if [[ "$head_sha" == "$github_tip_oid" ]] || [[ "$(gh api "repos/{owner}/{repo}/compare/$github_tip_oid...$head_sha" \
+                                                          --jq .status 2>/dev/null || true)" == "ahead" ]]; then
+        url="$pr_url"
+        break
+      fi
+    done <<<"$github_tip_prs"
+    github_merged_memo="$github_merged_memo$github_tip_oid=$url"$'\n'
   fi
-  if [[ -n "$url" ]]; then
-    branch_redundant_via="merged as $url"
-    return 0
-  fi
-  return 1
+  [[ -n "$url" ]] || return 1
+  branch_redundant_via="merged as $url"
 }
 
 # Does the default branch already contain all work on ref $1? True when the
 # tip is reachable from $merge_target (merged, or never started), or when
 # merging it there would leave $merge_target's tree unchanged (squash- or
 # rebase-merged). A merge conflict alone means "not redundant" — unless a
-# merged GitHub PR vouches for the tip (see above), in which case
+# merged GitHub PR accounts for the tip (see above), in which case
 # branch_redundant_via carries the citation.
 branch_redundant() {
   local ref="$1" merged_tree
@@ -1311,7 +1347,13 @@ if [[ -n "$merge_target" ]]; then
   if (( ${#gone_unmerged[@]} > 0 )); then
     heading "keeping ${#gone_unmerged[@]} branch(es) with work not on origin/$default_branch"
     for branch in "${gone_unmerged[@]}"; do
-      attention "  kept $branch (upstream gone)"
+      # Work in an open PR is in review, not at risk: report it without
+      # counting it toward the summary.
+      if github_open_pr "refs/heads/$branch"; then
+        echo "  kept $branch (upstream gone; heads open PR $github_open_pr_url)"
+      else
+        attention "  kept $branch (upstream gone)"
+      fi
     done
   fi
 fi
