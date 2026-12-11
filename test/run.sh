@@ -1357,6 +1357,7 @@ for record in "$now 1.0.0 1.0.0" "$now 99.0.0 1.0.0" "$now 99.0.0"; do
   assert "a check recorded as '$record' is refreshed" \
     wait_for_record "$up_cache/latest-release" "^[0-9]* 99\.0\.0 ${running_version//./\\.}$"
 done
+rm -f "$up_cache/declined-upgrade"
 
 # A failed lookup keeps the last known version, recorded as checked by
 # this version, so the next run waits out the day.
