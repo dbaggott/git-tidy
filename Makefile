@@ -7,7 +7,7 @@ help:
 	@echo "Targets:"
 	@echo "  install    Install git-tidy to \$$PREFIX/bin (default: \$$HOME/.local/bin)"
 	@echo "  uninstall  Remove git-tidy from \$$PREFIX/bin"
-	@echo "  test       Run shellcheck and the sandbox tests"
+	@echo "  test       Run shellcheck, the sandbox tests and the release scripts' tests"
 	@echo ""
 	@echo "Override install location with: make install PREFIX=/usr/local"
 
@@ -22,4 +22,6 @@ uninstall:
 
 test:
 	@shellcheck git-tidy install.sh test/run.sh
+	@shellcheck .github/release-lib.sh .github/release-plan.sh .github/changelog-check.sh .github/test-release-scripts.sh .github/release.conf
 	@bash test/run.sh
+	@bash .github/test-release-scripts.sh
