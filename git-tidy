@@ -23,8 +23,9 @@ Without DIR: tidies the current git repository.
 With DIRs:   tidies every repository at or under each DIR, e.g.
              git tidy ~/git/*  or  git tidy ~/git/app ~/git/infra
              Hidden directories are not searched, leaving vendored
-             checkouts and tool caches alone. Ends with a summary of
-             what needs attention in each repository.
+             checkouts and tool caches alone. With more than one
+             repository, ends with a summary of what needs attention
+             in each.
 
 Each run: git fetch --all --prune and git worktree prune; remove
 detached folders left under .worktree[s]/; delete redundant branches on
@@ -462,6 +463,7 @@ if (( ${#target_dirs[@]} > 0 )); then
   summary_repos=()
   summary_logs=()
   for repo in "${repos[@]}"; do
+    [[ "$repo" == "${repos[0]}" ]] || echo
     printf '%s### %s%s\n' "$sgr_repo" "$repo" "$sgr_reset"
     : >"$attention_log"
     if ! ( cd "$repo" && _GIT_TIDY_ATTENTION_LOG="$attention_log" \
@@ -474,9 +476,12 @@ if (( ${#target_dirs[@]} > 0 )); then
       summary_repos+=("$repo")
       summary_logs+=("$(cat "$attention_log")")
     fi
-    echo
   done
 
+  # One repository's output ends just above, so a summary would only repeat
+  # it, unless a missing DIR's error has scrolled out of view.
+  (( ${#repos[@]} == 1 && ${#missing_targets[@]} == 0 )) && exit "$status"
+  echo
   repo_noun="repositories"
   (( ${#repos[@]} == 1 )) && repo_noun="repository"
   if (( ${#summary_repos[@]} == 0 && ${#missing_targets[@]} == 0 )); then
