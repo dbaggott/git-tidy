@@ -39,8 +39,8 @@ rebase-merged (detected by content; needs git >= 2.38) — or kept by a
 merged GitHub PR whose history contains the branch's tip, unless an
 open PR heads that tip (needs the gh CLI and a github.com origin).
 Everything else is left alone: branches with unmerged work (reported
-when their upstream is gone), worktrees with uncommitted changes, and
-folders holding unsaved files.
+when their upstream is gone, with the open PR the tip heads, if any),
+worktrees with uncommitted changes, and folders holding unsaved files.
 
 Options:
   -i, --interactive   Ask before each destructive action. A section
