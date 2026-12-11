@@ -1291,7 +1291,7 @@ at_terminal() {
   local answer="$1"
   shift
   (cd "$up/notrepo" && XDG_CACHE_HOME="$up/cache" \
-     _GIT_TIDY_RELEASES_URL="file://$up/releases/tag/v99.0.0" \
+     _GIT_TIDY_RELEASES_URL="${up_releases_url:-file://$up/releases/tag/v99.0.0}" \
      python3 "$tidy_dir/test/at-terminal.py" "$answer" "$@") 2>&1 || true
 }
 offered() { grep -q "Upgrade now?" <<<"$1"; }
@@ -1356,11 +1356,10 @@ assert "a cache older than the running version is refreshed" \
 # A failed lookup records the running version, not an older one that
 # would ask for a refresh on every run.
 echo "$now 1.0.0" >"$up_cache/latest-release"
-out_up="$(cd "$up/notrepo" && XDG_CACHE_HOME="$up/cache" \
-     _GIT_TIDY_RELEASES_URL="file://$up/releases/tag/missing" \
-     python3 "$tidy_dir/test/at-terminal.py" "n" "$TIDY_BASH" "$up_tidy" 2>&1 || true)"
+up_releases_url="file://$up/releases/tag/missing" at_terminal "n" "$TIDY_BASH" "$up_tidy" >/dev/null
+running_version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$up_tidy")"
 assert "a failed lookup records at least the running version" \
-  wait_for_record "$up_cache/latest-release" " $(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$up_tidy")$"
+  wait_for_record "$up_cache/latest-release" " ${running_version//./\\.}$"
 echo "$now 99.0.0" >"$up_cache/latest-release"
 
 out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
@@ -1424,6 +1423,7 @@ assert "accepting upgrades through brew" quiet grep "brew-stub: upgrade git-tidy
 assert "the original command runs again on the new copy, without a second offer" \
   quiet grep "rerun as the new copy: 1 $up/notrepo" <<<"$out_up"
 assert "accepting records no decline" test ! -e "$up_cache/declined-upgrade"
+assert "accepting makes the release check due again" quiet grep "^0 99.0.0$" "$up_cache/latest-release"
 
 # --- --completion
 # Every option the parser accepts is offered by both scripts, so a new flag

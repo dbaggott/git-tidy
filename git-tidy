@@ -409,6 +409,7 @@ offer_upgrade() {
     return 0
   fi
   if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
+    write_record "$latest_release_file" 0 "$latest"
     done_line "git-tidy: upgraded; run git tidy again to use the new version"
     exit 0
   fi
@@ -420,6 +421,9 @@ offer_upgrade() {
     write_record "$declined_upgrade_file" "$now" "$latest"
     return 0
   fi
+  # The check that found this release is due again, so a release that
+  # follows soon after is found by the next run rather than a day later.
+  write_record "$latest_release_file" 0 "$latest"
   echo
   _GIT_TIDY_SKIP_UPGRADE_OFFER=1 exec "$BASH" "${BASH_SOURCE[0]}" ${orig_args[@]+"${orig_args[@]}"}
 }
