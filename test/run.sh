@@ -1308,7 +1308,7 @@ now="$(date +%s)"
 out_up="$(at_terminal "" "$TIDY_BASH" "$up_tidy")"
 assert_not "no offer before anything is cached" offered "$out_up"
 assert "first run refreshes the latest release in the background" \
-  wait_for_record "$up_cache/latest-release" " 99.0.0$"
+  wait_for_record "$up_cache/latest-release" " 99\.0\.0 "
 assert "run went on past the offer" quiet grep "not a git repository" <<<"$out_up"
 
 out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
@@ -1345,22 +1345,26 @@ assert_not "no offer with --offline" offered "$out_up"
 echo "$((now - 2 * 86400)) 1.0.0" >"$up_cache/latest-release"
 out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "a stale cache's older version is not offered" offered "$out_up"
-assert "a stale cache is refreshed" wait_for_record "$up_cache/latest-release" " 99.0.0$"
+assert "a stale cache is refreshed" wait_for_record "$up_cache/latest-release" " 99\.0\.0 "
 
-# A check made before an upgrade is refreshed at once, not a day later.
-echo "$now 1.0.0" >"$up_cache/latest-release"
-out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
-assert "a cache older than the running version is refreshed" \
-  wait_for_record "$up_cache/latest-release" " 99.0.0$"
-
-# A failed lookup records the running version, not an older one that
-# would ask for a refresh on every run.
-echo "$now 1.0.0" >"$up_cache/latest-release"
-up_releases_url="file://$up/releases/tag/missing" at_terminal "n" "$TIDY_BASH" "$up_tidy" >/dev/null
 running_version="$(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$up_tidy")"
-assert "a failed lookup records at least the running version" \
-  wait_for_record "$up_cache/latest-release" " ${running_version//./\\.}$"
-echo "$now 99.0.0" >"$up_cache/latest-release"
+# A check made by another version is refreshed at once, however the
+# upgrade between them was done, and so is one from before the record
+# named its version.
+for record in "$now 1.0.0 1.0.0" "$now 99.0.0 1.0.0" "$now 99.0.0"; do
+  echo "$record" >"$up_cache/latest-release"
+  at_terminal "n" "$TIDY_BASH" "$up_tidy" >/dev/null
+  assert "a check recorded as '$record' is refreshed" \
+    wait_for_record "$up_cache/latest-release" "^[0-9]* 99\.0\.0 ${running_version//./\\.}$"
+done
+
+# A failed lookup keeps the last known version, recorded as checked by
+# this version, so the next run waits out the day.
+echo "$now 1.0.0 1.0.0" >"$up_cache/latest-release"
+up_releases_url="file://$up/releases/tag/missing" at_terminal "n" "$TIDY_BASH" "$up_tidy" >/dev/null
+assert "a failed lookup records the attempt" \
+  wait_for_record "$up_cache/latest-release" " 1\.0\.0 ${running_version//./\\.}$"
+echo "$now 99.0.0 $running_version" >"$up_cache/latest-release"
 
 out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
 assert_not "no offer to a copy run from a clone" offered "$out_up"
@@ -1423,7 +1427,6 @@ assert "accepting upgrades through brew" quiet grep "brew-stub: upgrade git-tidy
 assert "the original command runs again on the new copy, without a second offer" \
   quiet grep "rerun as the new copy: 1 $up/notrepo" <<<"$out_up"
 assert "accepting records no decline" test ! -e "$up_cache/declined-upgrade"
-assert "accepting makes the release check due again" quiet grep "^0 99.0.0$" "$up_cache/latest-release"
 
 # --- --completion
 # Every option the parser accepts is offered by both scripts, so a new flag

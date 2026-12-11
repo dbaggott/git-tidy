@@ -290,9 +290,9 @@ failure() {
 }
 
 # Upgrade offer. git tidy runs often, so a run never waits on the network:
-# it reads the latest release from a cache file, and when that is over a
-# day old, or older than the running version (an upgrade since the check),
-# starts a background refresh whose answer the next run sees.
+# it reads the latest release from a cache file, and when that check is a
+# day old or was made by another version (an upgrade since, however it was
+# done), starts a background refresh whose answer the next run sees.
 # Declining a version holds off asking until a newer one is released or
 # 30 days pass.
 upgrade_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/git-tidy"
@@ -312,21 +312,23 @@ version_newer() {
 
 is_version() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 
-# Print "<epoch> <version>" from a record file, or nothing when it is
-# missing or malformed.
+# Print "<epoch> <version> [<checked-by>]" from a record file, or nothing
+# when it is missing or malformed. The latest-release record's third field
+# is the version that made the check.
 read_record() {
-  local at="" version=""
-  { read -r at version <"$1"; } 2>/dev/null || true
+  local at="" version="" by=""
+  { read -r at version by <"$1"; } 2>/dev/null || true
   if [[ "$at" =~ ^[0-9]+$ ]] && is_version "$version"; then
-    echo "$at $version"
+    echo "$at $version${by:+ $by}"
   fi
 }
 
 write_record() {
   mkdir -p "$upgrade_cache_dir" 2>/dev/null || return 0
-  local tmp
-  tmp="$(mktemp "$1.XXXXXX" 2>/dev/null)" || return 0
-  if ! { printf '%s %s\n' "$2" "$3" >"$tmp" && mv -f "$tmp" "$1"; }; then
+  local file="$1" tmp
+  shift
+  tmp="$(mktemp "$file.XXXXXX" 2>/dev/null)" || return 0
+  if ! { printf '%s\n' "$*" >"$tmp" && mv -f "$tmp" "$file"; }; then
     rm -f "$tmp"
   fi
 }
@@ -335,22 +337,17 @@ write_record() {
 # /releases/tag/v<version>, as install.sh does: unlike the API, the
 # redirect is not rate-limited. A failed lookup still records the attempt
 # (keeping the last known version), so an offline machine tries once a day.
-# The running version is itself a release, so the record never goes below
-# it: an older record would ask for a refresh on every run.
 refresh_latest_release() {
-  local url version="" previous
+  local url version=""
   if url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --max-time 20 "$releases_url" 2>/dev/null)" \
      && [[ "$url" == */releases/tag/v* ]]; then
     version="${url##*/v}"
   fi
   if ! is_version "$version"; then
-    previous="$(read_record "$latest_release_file")"
-    version="${previous#* }"
+    version="$(read_record "$latest_release_file" | cut -d' ' -f2)"
   fi
-  if ! is_version "$version" || version_newer "$VERSION" "$version"; then
-    version="$VERSION"
-  fi
-  write_record "$latest_release_file" "$(date +%s)" "$version"
+  is_version "$version" || version="$VERSION"
+  write_record "$latest_release_file" "$(date +%s)" "$version" "$VERSION"
 }
 
 offer_upgrade() {
@@ -373,15 +370,11 @@ offer_upgrade() {
   # A decline that cannot be saved would be asked again every run.
   mkdir -p "$upgrade_cache_dir" 2>/dev/null && [[ -w "$upgrade_cache_dir" ]] || return 0
 
-  local now record checked_at="" latest="" declined_at="" declined="" answer installed
+  local now record checked_at="" latest="" checked_by="" declined_at="" declined="" answer installed
   now="$(date +%s)"
-  record="$(read_record "$latest_release_file")"
-  if [[ -n "$record" ]]; then
-    checked_at="${record%% *}"
-    latest="${record#* }"
-  fi
+  read -r checked_at latest checked_by <<<"$(read_record "$latest_release_file")"
   if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 || checked_at > now )) \
-     || version_newer "$VERSION" "$latest"; then
+     || [[ "$checked_by" != "$VERSION" ]]; then
     # Ignoring SIGHUP lets the refresh outlive a terminal closed right
     # after the run.
     ( trap '' HUP; refresh_latest_release ) </dev/null >/dev/null 2>&1 &
@@ -409,7 +402,6 @@ offer_upgrade() {
     return 0
   fi
   if [[ ! -f "${BASH_SOURCE[0]}" ]]; then
-    write_record "$latest_release_file" 0 "$latest"
     done_line "git-tidy: upgraded; run git tidy again to use the new version"
     exit 0
   fi
@@ -421,9 +413,6 @@ offer_upgrade() {
     write_record "$declined_upgrade_file" "$now" "$latest"
     return 0
   fi
-  # The check that found this release is due again, so a release that
-  # follows soon after is found by the next run rather than a day later.
-  write_record "$latest_release_file" 0 "$latest"
   echo
   _GIT_TIDY_SKIP_UPGRADE_OFFER=1 exec "$BASH" "${BASH_SOURCE[0]}" ${orig_args[@]+"${orig_args[@]}"}
 }
