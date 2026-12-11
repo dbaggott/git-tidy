@@ -69,7 +69,11 @@ jobs:
         run: |
           # The newest commit that changed how often the version line appears
           # is the one that set it, whichever commit started this run.
-          set_at="$(git log -1 --format=%H --pickaxe-regex -S"^VERSION=\"${VERSION//./\\.}\"\$" -- git-tidy)"
+          set_at="$(git log -1 --format=%H --pickaxe-regex -S"^VERSION=\"${VERSION//./\\.}\"" -- git-tidy)"
+          if [[ -z $set_at ]]; then
+            echo "::error::No commit on main sets VERSION to $VERSION in git-tidy."
+            exit 1
+          fi
           .github/release-notes.sh "$VERSION" >"$RUNNER_TEMP/notes.md"
           gh release create "$TAG" \
             --repo "$GITHUB_REPOSITORY" \
@@ -77,6 +81,11 @@ jobs:
             --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md" ||
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          # A concurrent run for an older version may publish after a newer
+          # one, so Latest goes to the newest published version, not this one.
+          newest="$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName' | sort -V | tail -1)"
+          gh release edit "$newest" --repo "$GITHUB_REPOSITORY" --latest
 
       - name: Compute tarball SHA256
         if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
@@ -111,8 +120,13 @@ jobs:
           for attempt in 1 2 3 4 5; do
             # The version the tap has is in its first url line; none is older.
             current=""
-            [[ ! -f Formula/git-tidy.rb ]] ||
+            if [[ -f Formula/git-tidy.rb ]]; then
               current="$(sed -nE '/^[[:space:]]*url /{s#.*/v([0-9]+\.[0-9]+\.[0-9]+).*#\1#p;q;}' Formula/git-tidy.rb)"
+              if [[ -z $current ]]; then
+                echo "::error::Could not read the version in the tap's Formula/git-tidy.rb."
+                exit 1
+              fi
+            fi
             if [[ -n $current && $(printf '%s\n' "$current" "$VERSION" | sort -V | tail -1) == "$current" ]]; then
               echo "The tap already has git-tidy $current, not older than $VERSION; leaving it."
               exit 0
@@ -142,7 +156,7 @@ jobs:
             git add Formula/git-tidy.rb
             git commit -m "git-tidy $TAG"
             git push && exit 0
-            echo "Push $attempt was rejected; checking again from the tap's new tip."
+            echo "Push $attempt failed; checking again from the tap's tip."
             git fetch origin
             git reset --hard '@{u}'
           done
