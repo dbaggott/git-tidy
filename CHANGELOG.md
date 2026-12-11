@@ -2,6 +2,10 @@
 
 <!-- releases below -->
 
+## 2.4.7 — 2026-12-11
+
+- After an upgrade, git-tidy checks for a newer release on its next run instead of waiting up to a day, so a release that follows soon after is offered sooner.
+
 ## 2.4.6 — 2026-12-11
 
 - `git tidy DIR` that finds a single repository no longer ends with a
