@@ -291,7 +291,8 @@ failure() {
 
 # Upgrade offer. git tidy runs often, so a run never waits on the network:
 # it reads the latest release from a cache file, and when that is over a
-# day old starts a background refresh whose answer the next run sees.
+# day old, or older than the running version (an upgrade since the check),
+# starts a background refresh whose answer the next run sees.
 # Declining a version holds off asking until a newer one is released or
 # 30 days pass.
 upgrade_cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/git-tidy"
@@ -334,6 +335,8 @@ write_record() {
 # /releases/tag/v<version>, as install.sh does: unlike the API, the
 # redirect is not rate-limited. A failed lookup still records the attempt
 # (keeping the last known version), so an offline machine tries once a day.
+# The running version is itself a release, so the record never goes below
+# it: an older record would ask for a refresh on every run.
 refresh_latest_release() {
   local url version="" previous
   if url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' --max-time 20 "$releases_url" 2>/dev/null)" \
@@ -344,7 +347,9 @@ refresh_latest_release() {
     previous="$(read_record "$latest_release_file")"
     version="${previous#* }"
   fi
-  is_version "$version" || version="$VERSION"
+  if ! is_version "$version" || version_newer "$VERSION" "$version"; then
+    version="$VERSION"
+  fi
   write_record "$latest_release_file" "$(date +%s)" "$version"
 }
 
@@ -375,7 +380,8 @@ offer_upgrade() {
     checked_at="${record%% *}"
     latest="${record#* }"
   fi
-  if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 || checked_at > now )); then
+  if [[ -z "$checked_at" ]] || (( now - checked_at >= 86400 || checked_at > now )) \
+     || version_newer "$VERSION" "$latest"; then
     # Ignoring SIGHUP lets the refresh outlive a terminal closed right
     # after the run.
     ( trap '' HUP; refresh_latest_release ) </dev/null >/dev/null 2>&1 &

@@ -1347,6 +1347,22 @@ out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
 assert_not "a stale cache's older version is not offered" offered "$out_up"
 assert "a stale cache is refreshed" wait_for_record "$up_cache/latest-release" " 99.0.0$"
 
+# A check made before an upgrade is refreshed at once, not a day later.
+echo "$now 1.0.0" >"$up_cache/latest-release"
+out_up="$(at_terminal "n" "$TIDY_BASH" "$up_tidy")"
+assert "a cache older than the running version is refreshed" \
+  wait_for_record "$up_cache/latest-release" " 99.0.0$"
+
+# A failed lookup records the running version, not an older one that
+# would ask for a refresh on every run.
+echo "$now 1.0.0" >"$up_cache/latest-release"
+out_up="$(cd "$up/notrepo" && XDG_CACHE_HOME="$up/cache" \
+     _GIT_TIDY_RELEASES_URL="file://$up/releases/tag/missing" \
+     python3 "$tidy_dir/test/at-terminal.py" "n" "$TIDY_BASH" "$up_tidy" 2>&1 || true)"
+assert "a failed lookup records at least the running version" \
+  wait_for_record "$up_cache/latest-release" " $(sed -n 's/^VERSION="\(.*\)"$/\1/p' "$up_tidy")$"
+echo "$now 99.0.0" >"$up_cache/latest-release"
+
 out_up="$(at_terminal "n" "$TIDY_BASH" "$tidy_dir/git-tidy")"
 assert_not "no offer to a copy run from a clone" offered "$out_up"
 
