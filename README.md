@@ -84,7 +84,7 @@ make install                        # installs to ~/.local/bin
 
 ### Releasing
 
-A PR that changes what users get adds a changelog fragment ([`changelog.d/README.md`](changelog.d/README.md)). After it merges to `main` and `main`'s CI passes, the `release-pr` workflow takes the next version, writes it to `VERSION=` in the `git-tidy` script, folds the fragments into [`CHANGELOG.md`](CHANGELOG.md), and opens a release PR that merges itself once its checks pass. That merge is the release: CI tags the commit `v<VERSION>`, publishes a GitHub Release whose notes are the version's `CHANGELOG.md` section, and updates the Homebrew tap formula.
+A PR that changes what users get adds a changelog fragment ([`changelog.d/README.md`](changelog.d/README.md)). After it merges to `main` and CI passes on its code, on the PR itself or else on `main`, the `release-pr` workflow takes the next version, writes it to `VERSION=` in the `git-tidy` script, folds the fragments into [`CHANGELOG.md`](CHANGELOG.md), and opens a release PR that merges itself once its checks pass. If another PR merges first, that release PR is closed and the run the second merge starts releases both. That merge is the release: CI tags the commit `v<VERSION>`, publishes a GitHub Release whose notes are the version's `CHANGELOG.md` section, and updates the Homebrew tap formula.
 
 If a release doesn't go out, its fragments stay on `main` and the next merge releases them; `gh workflow run release-pr.yml` releases them now, and the comment at the top of [`.github/workflows/release.yml`](.github/workflows/release.yml) says how to finish a release that failed partway.
 

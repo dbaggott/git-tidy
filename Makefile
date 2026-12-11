@@ -22,6 +22,6 @@ uninstall:
 
 test:
 	@shellcheck git-tidy install.sh test/run.sh
-	@shellcheck .github/release-lib.sh .github/release-plan.sh .github/changelog-check.sh .github/release-notes.sh .github/release-ci-commit.sh .github/test-release-scripts.sh .github/release.conf
+	@shellcheck .github/release-lib.sh .github/release-plan.sh .github/changelog-check.sh .github/release-notes.sh .github/release-ci-commit.sh .github/release-ci-covered.sh .github/release-merge.sh .github/test-release-scripts.sh .github/release.conf
 	@bash test/run.sh
 	@bash .github/test-release-scripts.sh
