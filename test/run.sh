@@ -740,6 +740,14 @@ git -C "$ghx" add onward.txt
 git -C "$ghx" commit -qm ghx-onward-work
 git -C "$ghx" switch -q "$branch"
 
+# ghx-feeder and ghx-onward track upstreams that are gone, so both land in
+# the kept report: the line names the open PR ghx-feeder heads, and stays
+# plain for ghx-onward, which heads none.
+for gone in ghx-feeder ghx-onward; do
+  git -C "$ghx" config "branch.$gone.remote" origin
+  git -C "$ghx" config "branch.$gone.merge" "refs/heads/$gone"
+done
+
 # mislabeled: a local branch fetched under a name of the user's own choosing
 # (e.g. `git fetch origin pull/77/head:mislabeled`), pointing at the merged
 # PR's head — whose head ref was "ghx-squashed". The old name-based vouch
@@ -817,13 +825,17 @@ assert_not "branch behind a merged PR's head deleted" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-interior
 assert "branch heading an open PR kept though a merged PR holds it" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-feeder
+assert "kept gone-upstream branch names the open PR it heads" \
+  quiet grep -F "kept ghx-feeder (upstream gone; heads open PR $pr80)" <<<"$out_ghx"
+assert "kept gone-upstream branch with no open PR keeps the plain line" \
+  quiet grep -Fx "  kept ghx-onward (upstream gone)" <<<"$out_ghx"
 assert "branch with work on top of a merged PR's head kept" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-onward
 
 # The integration test above stubs gh with the post---jq output, so the
 # lookup's actual --jq never runs there. Exercise it directly against raw
 # JSON shaped like the commits/{oid}/pulls response. Keep this filter in
-# sync with github_merged_pr in ../git-tidy. (gh embeds a jq-compatible
+# sync with github_tip_pr in ../git-tidy. (gh embeds a jq-compatible
 # engine; system jq validates the same expression.)
 if command -v jq >/dev/null 2>&1; then
   jq_filter='.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")'
