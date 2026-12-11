@@ -835,7 +835,7 @@ assert "branch with work on top of a merged PR's head kept" \
 # The integration test above stubs gh with the post---jq output, so the
 # lookup's actual --jq never runs there. Exercise it directly against raw
 # JSON shaped like the commits/{oid}/pulls response. Keep this filter in
-# sync with github_tip_pr in ../git-tidy. (gh embeds a jq-compatible
+# sync with github_tip_prs in ../git-tidy. (gh embeds a jq-compatible
 # engine; system jq validates the same expression.)
 if command -v jq >/dev/null 2>&1; then
   jq_filter='.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")'
