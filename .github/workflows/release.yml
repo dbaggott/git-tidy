@@ -36,7 +36,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout git-tidy
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read script version and check for existing tag
         id: meta
@@ -79,7 +79,7 @@ jobs:
 
       - name: Checkout homebrew-tap
         if: steps.meta.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: dbaggott/homebrew-tap
           token: ${{ secrets.TAP_GITHUB_TOKEN }}
