@@ -56,10 +56,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Check the changelog rules
-        env:
-          BASE: ${{ github.base_ref && format('origin/{0}', github.base_ref) || '' }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: .github/changelog-check.sh ${BASE:+"$BASE" "$AUTHOR"}
+        run: .github/changelog-check.sh
 
   smoke:
     if: >-
