@@ -34,14 +34,17 @@ origin refuses your pushes), then redundant local branches and their
 worktrees; when nothing is in progress, switch to the default branch
 and ff-only pull; git gc.
 
-A branch is redundant when deleting it loses nothing: every change it
-carries is already on origin/<default-branch> — merged, squash- or
-rebase-merged (detected by content; needs git >= 2.38) — or kept by a
-merged GitHub PR whose history contains the branch's tip, unless an
-open PR heads that tip (needs the gh CLI and a github.com origin).
-Everything else is left alone: branches with unmerged work (reported
-when their upstream is gone, with the open PR the tip heads, if any),
-worktrees with uncommitted changes, and folders holding unsaved files.
+A branch is redundant when its work landed on origin/<default-branch>:
+its tip is merged there, its changes match a commit there (squash
+merges), merging it would leave that tree unchanged (rebase merges;
+needs git >= 2.38), or a merged GitHub PR's history contains its tip
+(needs the gh CLI and a github.com origin). A tip an open PR heads is
+never redundant. A later revert on the default branch does not keep a
+branch: its work landed when it was merged, and a squash commit keeps
+it recoverable. Everything else is left alone: branches with unmerged
+work (reported when their upstream is gone, with the open PR the tip
+heads, if any), worktrees with uncommitted changes, and folders holding
+unsaved files.
 
 Options:
   -i, --interactive   Ask before each destructive action. A section
@@ -832,16 +835,58 @@ if [[ -n "$merge_target" ]]; then
   merge_target_tree="$(git rev-parse "$merge_target^{tree}")"
 fi
 
+# --- patch-id evidence -------------------------------------------------------
+# A squash commit's changed lines equal the branch's combined diff from its
+# merge base, so their patch-ids match. Zero context is required: patch-id
+# hashes context lines too, and the default branch may have edited a line near
+# the branch's hunks between the fork and the merge. File paths and the added
+# and removed lines are still hashed, so a match still means the same edits to
+# the same files. External diffs and textconv are off for the same reason: they
+# would change what patch-id sees.
+#
+# The default branch's patch-ids are one pass over its first-parent commits,
+# cached for the run and rebuilt only when a later candidate's merge base is
+# older than the range already covered. A merge commit's patch is taken
+# against its first parent, which --first-parent implies for log -p.
+default_patch_ids=""
+default_patch_ids_base=""
+
+# A commit on $merge_target since ref $1's merge base whose zero-context
+# patch-id equals its combined diff, into branch_patch_commit. Returns 1 when
+# there is no merge base, the combined diff is empty, or no eligible commit
+# carries that patch.
+branch_patch_match() {
+  local ref="$1" base patch_id line
+  branch_patch_commit=""
+  base="$(git merge-base "$merge_target" "$ref" 2>/dev/null)" || return 1
+  patch_id="$(git diff -U0 --no-color --no-ext-diff --no-textconv "$base" "$ref" \
+              | git patch-id --stable | sed -n '1s/ .*//p')" || true
+  [[ -n "$patch_id" ]] || return 1
+  if [[ -z "$default_patch_ids_base" ]] \
+     || ! git merge-base --is-ancestor "$default_patch_ids_base" "$base" 2>/dev/null; then
+    default_patch_ids="$(git log -p -U0 --no-color --no-ext-diff --no-textconv \
+                            --first-parent "$base..$merge_target" \
+                          | git patch-id --stable)" || true
+    default_patch_ids_base="$base"
+  fi
+  while read -r line branch_patch_commit; do
+    [[ "$line" == "$patch_id" ]] || continue
+    if ! git merge-base --is-ancestor "$branch_patch_commit" "$base" 2>/dev/null; then
+      return 0
+    fi
+  done <<<"$default_patch_ids"
+  branch_patch_commit=""
+  return 1
+}
+
 # --- GitHub PR lookup --------------------------------------------------------
-# When the content probe hits a merge conflict, pure git cannot tell a
-# stale squash-merged branch from live conflicting work. A merged PR that
-# the branch tip heads settles it, asked through whichever supported
-# hosting-provider CLI matches the origin host (currently gh for
+# Offline evidence settles most branches, but not all: a squash edited at merge
+# time leaves no patch or tree match, and only a merged PR that the branch tip
+# heads can tell it from live work. That lookup runs through whichever
+# supported hosting-provider CLI matches the origin host (currently gh for
 # github.com). The same lookup names the open PR a kept branch's tip heads.
-# Installing and authenticating the CLI is the opt-in; without one the
-# gate stays closed silently — so on a squash-merging repo, where this
-# lookup is the only thing that reclaims conflict-stranded branches, no gh
-# means merged branches simply accumulate.
+# Installing and authenticating the CLI is the opt-in; without one the gate
+# stays closed silently, so a squash edited at merge time stays kept.
 
 github_lookup_state=""  # probed lazily on the first lookup: "yes" / "no"
 github_lookup_available() {
@@ -964,23 +1009,35 @@ github_merged_pr() {
 }
 
 # Does the default branch already contain all work on ref $1? True when the
-# tip is reachable from $merge_target (merged, or never started), or when
-# merging it there would leave $merge_target's tree unchanged (squash- or
-# rebase-merged). A merge conflict alone means "not redundant" — unless a
-# merged GitHub PR accounts for the tip (see above), in which case
-# branch_redundant_via carries the citation.
+# tip is reachable from $merge_target (merged, or never started), when the
+# branch's patch landed there as a commit (squash-merged), or when merging it
+# would leave $merge_target's tree unchanged (rebase-merged). Evidence other
+# than ancestry is checked against open PRs first — a tip one heads is live
+# work — and only when no offline evidence holds is a merged GitHub PR asked
+# (see above), which is how a squash edited at merge time is accounted for.
 branch_redundant() {
   local ref="$1" merged_tree
   branch_redundant_via=""
   if git merge-base --is-ancestor "$ref" "$merge_target" 2>/dev/null; then
     return 0
   fi
-  (( have_merge_tree )) || return 1
-  if ! merged_tree="$(git merge-tree --write-tree "$merge_target" "$ref" 2>/dev/null)"; then
-    github_merged_pr "$ref"
-    return $?
+  if branch_patch_match "$ref"; then
+    if github_open_pr "$ref"; then
+      return 1
+    fi
+    branch_redundant_via="merged as ${branch_patch_commit:0:7}"
+    return 0
   fi
-  [[ "$merged_tree" == "$merge_target_tree" ]]
+  if (( have_merge_tree )) \
+     && merged_tree="$(git merge-tree --write-tree "$merge_target" "$ref" 2>/dev/null)"; then
+    if [[ "$merged_tree" == "$merge_target_tree" ]]; then
+      if github_open_pr "$ref"; then
+        return 1
+      fi
+      return 0
+    fi
+  fi
+  github_merged_pr "$ref"
 }
 
 # --- redundant remote branches ------------------------------------------------
