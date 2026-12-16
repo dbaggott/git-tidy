@@ -2,6 +2,10 @@
 
 <!-- releases below -->
 
+## 2.4.8 — 2026-12-16
+
+Patch-identical squash merges are cleaned without `gh`, including after later default-branch edits and reversions. Branches whose tip heads an open PR are kept so cleanup does not close that PR.
+
 ## 2.4.7 — 2026-12-11
 
 - After an upgrade, git-tidy checks for a newer release on its next run instead of waiting up to a day, so a release that follows soon after is offered sooner.
