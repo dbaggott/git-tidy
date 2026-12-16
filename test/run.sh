@@ -188,6 +188,11 @@ life="$sandbox/life"
 git clone -q "$sandbox/origin.git" "$life" 2>/dev/null
 git -C "$life" config user.email tidy-test@example.invalid
 git -C "$life" config user.name tidy-test
+printf 'hello\nmiddle\nending\n' > "$life/nearby.txt"
+git -C "$life" add nearby.txt
+git -C "$life" commit -qm nearby-base
+git -C "$life" push -q origin "HEAD:refs/heads/$branch"
+git -C "$life" fetch -q origin
 base="origin/$branch"
 
 # merged-plain: pushed, then merged into the default branch
@@ -238,8 +243,7 @@ git -C "$life" push -q -u origin gone-unmerged
 # never-started: no commits of its own
 git -C "$life" branch -q never-started "$base"
 
-# folded: squash-merged, then the default branch folds and deletes the
-# branch's changelog fragment, so merging the branch again would put it back
+# folded: the default branch later folds and deletes the branch's fragment
 git -C "$life" switch -qc folded --no-track "$base"
 mkdir -p "$life/changelog.d/patch"
 echo "- folded work" > "$life/changelog.d/patch/folded.md"
@@ -255,12 +259,11 @@ git -C "$life" add stranded.txt
 git -C "$life" commit -qm stranded-work
 git -C "$life" push -q -u origin stranded
 
-# nearby: the default branch appends a line to the branch's file before the
-# squash merge, so the squash commit carries it as context and only
-# zero-context patch-ids match; a later commit then reverts the branch's line,
-# so merging the branch again would change the tree
+# nearby: the branch edits line 3 and the default branch edits line 1. Their
+# squash patch shares default context but matches with zero context; a later
+# commit reverts the branch's line, so merging it again would change the tree.
 git -C "$life" switch -qc nearby --no-track "$base"
-echo nearby > "$life/file.txt"
+printf 'hello\nmiddle\nnearby\n' > "$life/nearby.txt"
 git -C "$life" commit -qam nearby-work
 git -C "$life" push -q -u origin nearby
 
@@ -307,12 +310,12 @@ git -C "$dev" commit -qm "stranded (#4)"
 echo rewritten > "$dev/stranded.txt"
 git -C "$dev" commit -qam "rewrite stranded work"
 
-# Change a neighboring line before the squash, then revert the branch's line.
-echo context >> "$dev/file.txt"
+# Change a nearby line before the squash, then revert the branch's line.
+printf 'context\nmiddle\nending\n' > "$dev/nearby.txt"
 git -C "$dev" commit -qam "edit nearby context"
 quiet git -C "$dev" merge --squash origin/nearby
 git -C "$dev" commit -qm "nearby (#5)"
-echo context > "$dev/file.txt"
+printf 'context\nmiddle\nending\n' > "$dev/nearby.txt"
 git -C "$dev" commit -qam "revert nearby work"
 
 # Revert a squash later; the original work still demonstrably landed.
@@ -374,6 +377,54 @@ assert "main checkout switched off redundant branch" \
 assert "switch reported" quiet grep "switched .* to $branch" <<<"$out_life"
 assert "default branch ff-pulled after cleanup" \
   test "$(git -C "$life" rev-parse HEAD)" = "$(git -C "$life" rev-parse "origin/$branch")"
+
+# A patch found before a candidate's merge base is not evidence that the
+# candidate landed. The older branch makes the patch cache include both A and
+# its revert; the later branch reintroduces A's change as live work.
+cache_origin="$sandbox/cache-origin.git"
+git init -q --bare "$cache_origin"
+cache="$sandbox/cache"
+git clone -q "$cache_origin" "$cache" 2>/dev/null
+git -C "$cache" config user.email tidy-test@example.invalid
+git -C "$cache" config user.name tidy-test
+cache_branch="$(git -C "$cache" symbolic-ref --short HEAD)"
+echo base > "$cache/data.txt"
+git -C "$cache" add data.txt
+git -C "$cache" commit -qm cache-base
+git -C "$cache" push -q -u origin "$cache_branch"
+cache_base="$(git -C "$cache" rev-parse HEAD)"
+
+git -C "$cache" switch -qc aaa-cache-old "$cache_base"
+echo old > "$cache/old.txt"
+git -C "$cache" add old.txt
+git -C "$cache" commit -qm cache-old-work
+git -C "$cache" push -q -u origin aaa-cache-old
+git -C "$cache" switch -q "$cache_branch"
+
+cache_dev="$sandbox/cache-dev"
+git clone -q "$cache_origin" "$cache_dev" 2>/dev/null
+git -C "$cache_dev" config user.email tidy-test@example.invalid
+git -C "$cache_dev" config user.name tidy-test
+echo landed > "$cache_dev/data.txt"
+git -C "$cache_dev" commit -qam original-A
+git -C "$cache_dev" push -q origin "HEAD:refs/heads/$cache_branch"
+quiet git -C "$cache_dev" revert --no-edit HEAD
+git -C "$cache_dev" push -q origin "HEAD:refs/heads/$cache_branch"
+
+git -C "$cache" fetch -q origin
+git -C "$cache" switch -qc zzz-cache-live --no-track "origin/$cache_branch"
+echo landed > "$cache/data.txt"
+git -C "$cache" commit -qam reland-A
+git -C "$cache" push -q -u origin zzz-cache-live
+git -C "$cache" switch -q "$cache_branch"
+cache_status=0
+out_cache="$( (cd "$cache" && run_tidy) 2>&1 )" || cache_status=$?
+if (( cache_status != 0 )); then printf '%s\n' "$out_cache"; fi
+assert "tidy exits 0 with a re-landed old patch" test "$cache_status" -eq 0
+assert "patch from before merge base does not delete live branch" \
+  quiet git -C "$cache" show-ref --verify refs/heads/zzz-cache-live
+assert "patch from before merge base does not delete live remote" \
+  quiet grep "refs/heads/zzz-cache-live$" <<<"$(git ls-remote --heads "$cache_origin")"
 
 # Second pass: widened remote scope picks up the untracked merged branch,
 # and an invalid decision value warns and falls back to delete.
@@ -779,9 +830,33 @@ git -C "$ghx" add tree-two.txt
 git -C "$ghx" commit -qm tree-open-two
 git -C "$ghx" push -q -u origin tree-open
 git -C "$dev" fetch -q origin
-git -C "$dev" cherry-pick -q origin/tree-open~1 origin/tree-open
+echo tree-one > "$dev/tree-one.txt"
+git -C "$dev" add tree-one.txt
+git -C "$dev" commit -qm tree-open-one-landed
+echo tree-two > "$dev/tree-two.txt"
+git -C "$dev" add tree-two.txt
+git -C "$dev" commit -qm tree-open-two-landed
 git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
 git -C "$dev" push -q origin --delete patch-open tree-open
+git -C "$ghx" fetch -q --prune origin
+
+# ghx-clean: merge-time edits remove the branch's patch, but merging it is
+# clean and changes the tree. The merged PR must still account for the tip.
+git -C "$ghx" switch -q "$branch"
+git -C "$ghx" switch -qc ghx-clean --no-track "origin/$branch"
+echo branch-work > "$ghx/fallback.txt"
+git -C "$ghx" add fallback.txt
+git -C "$ghx" commit -qm ghx-clean-work
+git -C "$ghx" push -q -u origin ghx-clean
+clean_oid="$(git -C "$ghx" rev-parse HEAD)"
+git -C "$dev" fetch -q origin
+quiet git -C "$dev" merge --squash origin/ghx-clean
+git -C "$dev" rm -q -f fallback.txt
+echo merge-time-edit > "$dev/merge-time-edit.txt"
+git -C "$dev" add merge-time-edit.txt
+git -C "$dev" commit -qm "ghx-clean (#83)"
+git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
+git -C "$dev" push -q origin --delete ghx-clean
 git -C "$ghx" fetch -q --prune origin
 
 # ghx-squashed: pushed, squash-merged, then its territory rewritten on the
@@ -794,6 +869,7 @@ git -C "$ghx" push -q -u origin ghx-squashed
 git -C "$dev" fetch -q origin
 quiet git -C "$dev" merge --squash origin/ghx-squashed
 echo second >> "$dev/ghx.txt"
+git -C "$dev" add ghx.txt
 git -C "$dev" commit -qm "ghx-squashed (#77)"
 echo third > "$dev/ghx.txt"
 git -C "$dev" commit -qam ghx-rewrite
@@ -880,6 +956,7 @@ pr78="https://github.com/tidy-test/sandbox/pull/78"
 pr80="https://github.com/tidy-test/sandbox/pull/80"
 pr81="https://github.com/tidy-test/sandbox/pull/81"
 pr82="https://github.com/tidy-test/sandbox/pull/82"
+pr83="https://github.com/tidy-test/sandbox/pull/83"
 mkdir -p "$sandbox/ghstub"
 cat > "$sandbox/ghstub/gh" <<STUB
 #!/bin/sh
@@ -890,6 +967,7 @@ for a in "\$@"; do
   case "\$a" in
     */commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
     */commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
+    */commits/$clean_oid/pulls) pr $pr83 $clean_oid merged ;;
     */commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
     */commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
     */commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
@@ -909,10 +987,18 @@ mkdir -p "$sandbox/ghstub-noauth"
 printf '#!/bin/sh\nexit 1\n' > "$sandbox/ghstub-noauth/gh"
 chmod +x "$sandbox/ghstub-noauth/gh"
 ghx_noauth_status=0
-quiet sh -c "cd '$ghx' && PATH='$sandbox/ghstub-noauth':\$PATH '$TIDY_BASH' '$tidy_dir/git-tidy'" || ghx_noauth_status=$?
+ghx_noauth="$sandbox/ghx-noauth"
+git clone -q "$sandbox/origin.git" "$ghx_noauth" 2>/dev/null
+git -C "$ghx_noauth" config user.email tidy-test@example.invalid
+git -C "$ghx_noauth" config user.name tidy-test
+git -C "$ghx_noauth" remote set-url origin https://github.com/tidy-test/sandbox.git
+git -C "$ghx_noauth" config url."$sandbox/origin.git".insteadOf https://github.com/tidy-test/sandbox.git
+git -C "$ghx_noauth" switch -qc ghx-squashed --track origin/ghx-squashed
+git -C "$ghx_noauth" switch -q "$branch"
+quiet sh -c "cd '$ghx_noauth' && PATH='$sandbox/ghstub-noauth':\$PATH '$TIDY_BASH' '$tidy_dir/git-tidy'" || ghx_noauth_status=$?
 assert "tidy exits 0 with unauthenticated gh" test "$ghx_noauth_status" -eq 0
 assert "conflicted branch kept when gh auth fails" \
-  quiet git -C "$ghx" show-ref --verify refs/heads/ghx-squashed
+  quiet git -C "$ghx_noauth" show-ref --verify refs/heads/ghx-squashed
 
 # Lookup on (default auto): the merged PR vouches; the impostor stays.
 ghx_status=0
@@ -922,6 +1008,8 @@ assert "conflicted merged remote branch deleted with citation" \
   quiet grep "deleted origin/ghx-squashed (merged as https://github.com/tidy-test/sandbox/pull/77)" <<<"$out_ghx"
 assert "conflicted merged local branch deleted with citation" \
   quiet grep "deleted branch (merged as https://github.com/tidy-test/sandbox/pull/77)" <<<"$out_ghx"
+assert "clean tree-changing merge with edited squash deleted by merged PR" \
+  quiet grep "deleted branch (merged as $pr83)" <<<"$out_ghx"
 assert_not "merged branch deleted regardless of local name" \
   quiet git -C "$ghx" show-ref --verify refs/heads/mislabeled
 assert_not "merged remote branch gone from origin" \

@@ -851,10 +851,10 @@ fi
 default_patch_ids=""
 default_patch_ids_base=""
 
-# The commit on $merge_target whose zero-context patch-id equals ref $1's
-# combined diff from its merge base, into branch_patch_commit. Returns 1 when
-# there is none: no merge base, an empty combined diff (a branch whose commits
-# cancel out), or no commit carrying that patch.
+# A commit on $merge_target since ref $1's merge base whose zero-context
+# patch-id equals its combined diff, into branch_patch_commit. Returns 1 when
+# there is no merge base, the combined diff is empty, or no eligible commit
+# carries that patch.
 branch_patch_match() {
   local ref="$1" base patch_id line
   branch_patch_commit=""
@@ -869,8 +869,14 @@ branch_patch_match() {
                           | git patch-id --stable)" || true
     default_patch_ids_base="$base"
   fi
-  line="$(grep -m1 "^$patch_id " <<<"$default_patch_ids")" || return 1
-  branch_patch_commit="${line#* }"
+  while read -r line branch_patch_commit; do
+    [[ "$line" == "$patch_id" ]] || continue
+    if ! git merge-base --is-ancestor "$branch_patch_commit" "$base" 2>/dev/null; then
+      return 0
+    fi
+  done <<<"$default_patch_ids"
+  branch_patch_commit=""
+  return 1
 }
 
 # --- GitHub PR lookup --------------------------------------------------------
