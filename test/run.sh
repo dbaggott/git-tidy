@@ -238,6 +238,40 @@ git -C "$life" push -q -u origin gone-unmerged
 # never-started: no commits of its own
 git -C "$life" branch -q never-started "$base"
 
+# folded: squash-merged, then the default branch folds and deletes the
+# branch's changelog fragment, so merging the branch again would put it back
+git -C "$life" switch -qc folded --no-track "$base"
+mkdir -p "$life/changelog.d/patch"
+echo "- folded work" > "$life/changelog.d/patch/folded.md"
+git -C "$life" add changelog.d
+git -C "$life" commit -qm folded-work
+git -C "$life" push -q -u origin folded
+
+# stranded: squash-merged, then its file rewritten on the default branch, so
+# the content probe conflicts — the patch-id is the only evidence left
+git -C "$life" switch -qc stranded --no-track "$base"
+echo s > "$life/stranded.txt"
+git -C "$life" add stranded.txt
+git -C "$life" commit -qm stranded-work
+git -C "$life" push -q -u origin stranded
+
+# nearby: the default branch appends a line to the branch's file before the
+# squash merge, so the squash commit carries it as context and only
+# zero-context patch-ids match; a later commit then reverts the branch's line,
+# so merging the branch again would change the tree
+git -C "$life" switch -qc nearby --no-track "$base"
+echo nearby > "$life/file.txt"
+git -C "$life" commit -qam nearby-work
+git -C "$life" push -q -u origin nearby
+
+# reverted: squash-merged, then reverted on the default branch — the work
+# landed when it merged, so the branch still goes
+git -C "$life" switch -qc reverted --no-track "$base"
+echo r > "$life/reverted.txt"
+git -C "$life" add reverted.txt
+git -C "$life" commit -qm reverted-work
+git -C "$life" push -q -u origin reverted
+
 # live-wt: a worktree with unmerged committed work — must survive
 git -C "$life" worktree add -q "$life/.worktrees/live-wt" -b live-wt "$branch"
 echo lw > "$life/.worktrees/live-wt/lw.txt"
@@ -260,6 +294,33 @@ quiet git -C "$dev" merge --squash origin/squashed
 git -C "$dev" commit -qm "squashed (#1)"
 quiet git -C "$dev" merge --squash origin/swt
 git -C "$dev" commit -qm "swt (#2)"
+
+# Fold the fragment after squash-merging it, as a release PR would.
+quiet git -C "$dev" merge --squash origin/folded
+git -C "$dev" commit -qm "folded (#3)"
+git -C "$dev" rm -q changelog.d/patch/folded.md
+git -C "$dev" commit -qm "release folded fragment"
+
+# Rewrite a squash-merged file to make the old branch conflict.
+quiet git -C "$dev" merge --squash origin/stranded
+git -C "$dev" commit -qm "stranded (#4)"
+echo rewritten > "$dev/stranded.txt"
+git -C "$dev" commit -qam "rewrite stranded work"
+
+# Change a neighboring line before the squash, then revert the branch's line.
+echo context >> "$dev/file.txt"
+git -C "$dev" commit -qam "edit nearby context"
+quiet git -C "$dev" merge --squash origin/nearby
+git -C "$dev" commit -qm "nearby (#5)"
+echo context > "$dev/file.txt"
+git -C "$dev" commit -qam "revert nearby work"
+
+# Revert a squash later; the original work still demonstrably landed.
+quiet git -C "$dev" merge --squash origin/reverted
+git -C "$dev" commit -qm "reverted (#6)"
+git -C "$dev" rm -q reverted.txt
+git -C "$dev" commit -qm "revert landed work"
+
 git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
 git -C "$dev" push -q origin --delete gone-unmerged
 git -C "$dev" push -q origin "refs/heads/$branch:refs/heads/theirs-merged"
@@ -274,6 +335,12 @@ remote_heads="$(git ls-remote --heads "$sandbox/origin.git")"
 assert_not "merged remote branch deleted" quiet grep "refs/heads/merged-plain$" <<<"$remote_heads"
 assert_not "squash-merged remote branch deleted" quiet grep "refs/heads/squashed$" <<<"$remote_heads"
 assert_not "squash-merged worktree remote branch deleted" quiet grep "refs/heads/swt$" <<<"$remote_heads"
+assert_not "folded squash-merged branch deleted" quiet grep "refs/heads/folded$" <<<"$remote_heads"
+assert_not "conflicted squash-merged branch deleted" quiet grep "refs/heads/stranded$" <<<"$remote_heads"
+assert_not "nearby-context squash-merged branch deleted" quiet grep "refs/heads/nearby$" <<<"$remote_heads"
+assert_not "reverted squash-merged branch deleted" quiet grep "refs/heads/reverted$" <<<"$remote_heads"
+assert "folded squash-merge names its landing commit" \
+  quiet grep -F "deleted origin/folded (merged as " <<<"$out_life"
 assert "remote branch with unmerged work kept" quiet grep "refs/heads/live$" <<<"$remote_heads"
 assert "untracked merged remote branch kept under tracked scope" \
   quiet grep "refs/heads/theirs-merged$" <<<"$remote_heads"
@@ -281,6 +348,10 @@ assert "untracked merged remote branch kept under tracked scope" \
 assert_not "merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/merged-plain
 assert_not "squash-merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/squashed
 assert_not "squash-merged worktree branch deleted" quiet git -C "$life" show-ref --verify refs/heads/swt
+assert_not "folded squash-merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/folded
+assert_not "conflicted squash-merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/stranded
+assert_not "nearby-context squash-merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/nearby
+assert_not "reverted squash-merged local branch deleted" quiet git -C "$life" show-ref --verify refs/heads/reverted
 assert_not "never-started branch deleted" quiet git -C "$life" show-ref --verify refs/heads/never-started
 assert "live branch kept" quiet git -C "$life" show-ref --verify refs/heads/live
 assert "unpushed branch kept" quiet git -C "$life" show-ref --verify refs/heads/unpushed
@@ -684,6 +755,35 @@ git -C "$ghx" config user.name tidy-test
 git -C "$ghx" remote set-url origin https://github.com/tidy-test/sandbox.git
 git -C "$ghx" config url."$sandbox/origin.git".insteadOf https://github.com/tidy-test/sandbox.git
 
+# patch-open: a patch match is evidence of a landing, but an open PR holding
+# the same tip keeps the branch live.
+git -C "$ghx" switch -qc patch-open --no-track "origin/$branch"
+echo patch-open > "$ghx/patch-open.txt"
+git -C "$ghx" add patch-open.txt
+git -C "$ghx" commit -qm patch-open-work
+git -C "$ghx" push -q -u origin patch-open
+git -C "$dev" fetch -q origin
+quiet git -C "$dev" merge --squash origin/patch-open
+git -C "$dev" commit -qm "patch-open (#81)"
+git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
+
+# tree-open: the default branch replays two commits separately, so the
+# combined patch only matches through tree equality; its open PR protects it.
+git -C "$ghx" fetch -q origin
+git -C "$ghx" switch -qc tree-open --no-track "origin/$branch"
+echo tree-one > "$ghx/tree-one.txt"
+git -C "$ghx" add tree-one.txt
+git -C "$ghx" commit -qm tree-open-one
+echo tree-two > "$ghx/tree-two.txt"
+git -C "$ghx" add tree-two.txt
+git -C "$ghx" commit -qm tree-open-two
+git -C "$ghx" push -q -u origin tree-open
+git -C "$dev" fetch -q origin
+git -C "$dev" cherry-pick -q origin/tree-open~1 origin/tree-open
+git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
+git -C "$dev" push -q origin --delete patch-open tree-open
+git -C "$ghx" fetch -q --prune origin
+
 # ghx-squashed: pushed, squash-merged, then its territory rewritten on the
 # default branch — the content probe conflicts, only the PR lookup can vouch
 git -C "$ghx" switch -qc ghx-squashed --no-track "origin/$branch"
@@ -693,8 +793,9 @@ git -C "$ghx" commit -qm ghx-squashed-work
 git -C "$ghx" push -q -u origin ghx-squashed
 git -C "$dev" fetch -q origin
 quiet git -C "$dev" merge --squash origin/ghx-squashed
+echo second >> "$dev/ghx.txt"
 git -C "$dev" commit -qm "ghx-squashed (#77)"
-echo second > "$dev/ghx.txt"
+echo third > "$dev/ghx.txt"
 git -C "$dev" commit -qam ghx-rewrite
 git -C "$dev" push -q origin "HEAD:refs/heads/$branch"
 
@@ -768,6 +869,8 @@ git -C "$ghx" branch mislabeled ghx-squashed
 # (diverged), ghx-onward is ahead of it (behind), and ghx-feeder heads an
 # open PR. Anything unlisted is associated with no PR.
 sq_oid="$(git -C "$ghx" rev-parse refs/heads/ghx-squashed)"
+patch_oid="$(git -C "$ghx" rev-parse refs/heads/patch-open)"
+tree_oid="$(git -C "$ghx" rev-parse refs/heads/tree-open)"
 int_oid="$(git -C "$ghx" rev-parse refs/heads/ghx-interior)"
 live_oid="$(git -C "$ghx" rev-parse refs/heads/ghx-live)"
 feeder_oid="$(git -C "$ghx" rev-parse refs/heads/ghx-feeder)"
@@ -775,6 +878,8 @@ onward_oid="$(git -C "$ghx" rev-parse refs/heads/ghx-onward)"
 pr77="https://github.com/tidy-test/sandbox/pull/77"
 pr78="https://github.com/tidy-test/sandbox/pull/78"
 pr80="https://github.com/tidy-test/sandbox/pull/80"
+pr81="https://github.com/tidy-test/sandbox/pull/81"
+pr82="https://github.com/tidy-test/sandbox/pull/82"
 mkdir -p "$sandbox/ghstub"
 cat > "$sandbox/ghstub/gh" <<STUB
 #!/bin/sh
@@ -783,6 +888,8 @@ cat > "$sandbox/ghstub/gh" <<STUB
 pr() { printf '%s\037%s\037%s\n' "\$1" "\$2" "\$3"; }
 for a in "\$@"; do
   case "\$a" in
+    */commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
+    */commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
     */commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
     */commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
     */commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
@@ -829,6 +936,14 @@ assert_not "branch behind a merged PR's head deleted" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-interior
 assert "branch heading an open PR kept though a merged PR holds it" \
   quiet git -C "$ghx" show-ref --verify refs/heads/ghx-feeder
+assert "patch-matched branch heading an open PR kept" \
+  quiet git -C "$ghx" show-ref --verify refs/heads/patch-open
+assert "patch-matched gone-upstream branch names its open PR" \
+  quiet grep -F "kept patch-open (upstream gone; heads open PR $pr81)" <<<"$out_ghx"
+assert "tree-equal branch heading an open PR kept" \
+  quiet git -C "$ghx" show-ref --verify refs/heads/tree-open
+assert "tree-equal gone-upstream branch names its open PR" \
+  quiet grep -F "kept tree-open (upstream gone; heads open PR $pr82)" <<<"$out_ghx"
 assert "kept gone-upstream branch names the open PR it heads" \
   quiet grep -F "kept ghx-feeder (upstream gone; heads open PR $pr80)" <<<"$out_ghx"
 assert "  … printed as plain" printed_as plain "kept ghx-feeder"
