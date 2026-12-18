@@ -1070,9 +1070,10 @@ git clone -q "$sandbox/glx-origin.git" "$glx_dev" 2>/dev/null
 glx="$sandbox/glx"
 git clone -q "$sandbox/glx-origin.git" "$glx" 2>/dev/null
 # The availability gate requires a gitlab.com origin: point the remote URL
-# at gitlab.com and rewrite the actual transport back to the sandbox.
-git -C "$glx" remote set-url origin https://gitlab.com/tidy-test/sandbox.git
-git -C "$glx" config url."$sandbox/glx-origin.git".insteadOf https://gitlab.com/tidy-test/sandbox.git
+# at gitlab.com, with a port the project path must not take in, and rewrite
+# the actual transport back to the sandbox.
+git -C "$glx" remote set-url origin ssh://git@gitlab.com:22/tidy-test/sandbox.git
+git -C "$glx" config url."$sandbox/glx-origin.git".insteadOf ssh://git@gitlab.com:22/tidy-test/sandbox.git
 
 # glx-patch-open: squash-merged as is, so its patch matches, but an open MR
 # holding the same tip keeps it live.

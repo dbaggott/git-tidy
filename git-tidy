@@ -919,7 +919,16 @@ forge_lookup_available() {
       *[/@]gitlab.com[:/]*) forge=gitlab host=gitlab.com noun=MR ;;
       *) return 1 ;;
     esac
-    project="${origin_url#*"$host"[:/]}"
+    # After the host: a port in URL form only (scp-style host:123/repo
+    # names an owner), then the path, which may start with a slash.
+    project="${origin_url#*"$host"}"
+    if [[ "$origin_url" == *://* && "$project" =~ ^:[0-9]+ ]]; then
+      project="${project#"${BASH_REMATCH[0]}"}"
+    fi
+    project="${project#:}"
+    while [[ "$project" == /* ]]; do
+      project="${project#/}"
+    done
     project="${project%/}"
     project="${project%.git}"
     if [[ -n "$project" ]] && "${forge}_logged_in"; then
