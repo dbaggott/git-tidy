@@ -880,83 +880,106 @@ branch_patch_match() {
   return 1
 }
 
-# --- hosting-provider PR/MR lookup --------------------------------------------
+# --- forge PR/MR lookup ------------------------------------------------------
 # Offline evidence settles most branches, but not all: a squash edited at merge
 # time leaves no patch or tree match, and only a merged pull or merge request
 # whose history holds the branch tip can tell it from live work. That lookup
-# runs through the provider CLI matching the origin host: gh for github.com,
-# glab for gitlab.com. The same lookup names the open PR or MR a kept branch's
-# tip heads. Installing and authenticating the CLI is the opt-in; without one
-# the gate stays closed silently, so a squash edited at merge time stays kept.
+# asks the forge origin is hosted on, through its CLI: gh for github.com, glab
+# for gitlab.com. The same lookup names the open PR or MR a kept branch's tip
+# heads. Installing and logging in to the CLI is the opt-in; without it the
+# gate stays closed silently, so a squash edited at merge time stays kept.
 # "PR" below means either kind of request.
+#
+# Each forge is an adapter: a row in forge_lookup_available's case, and
+# functions named <forge>_<operation>, which the lookup calls by name:
+#   <forge>_logged_in               its CLI is installed and logged in
+#   <forge>_tip_prs OID             a "url<US>head-sha<US>state" line per PR
+#                                   associated with commit OID; state open,
+#                                   merged, or anything else for neither
+#   <forge>_head_contains TIP HEAD  commit TIP is in the history of HEAD,
+#                                   which may be a PR head no local ref holds
+# They address origin's project as $forge_project, from origin's own URL:
+# the CLIs infer a project from the repository's remotes, not origin alone.
 
-lookup_provider=""  # probed lazily on the first lookup: github / gitlab / none
-gitlab_project=""   # origin's URL-encoded project path, for gitlab
-provider_lookup_available() {
-  if [[ -z "$lookup_provider" ]]; then
-    lookup_provider="none"
+lookup_forge=""   # probed lazily on the first lookup: github / gitlab / none
+forge_project=""  # origin's project path on the forge, e.g. group/repo
+forge_pr_noun=""  # what the forge calls a PR, for narration
+forge_lookup_available() {
+  if [[ -z "$lookup_forge" ]]; then
+    lookup_forge="none"
     if (( ! origin_ok )); then
       return 1
     fi
     # The raw configured URL: get-url applies url.*.insteadOf rewrites,
     # which can hide the real host.
-    local origin_url
+    local origin_url forge host noun project
     origin_url="$(git config --get remote.origin.url 2>/dev/null || true)"
     case "$origin_url" in
-      *[/@]github.com[:/]*)
-        if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-          lookup_provider="github"
-        fi
-        ;;
-      *[/@]gitlab.com[:/]*)
-        # glab infers its host and project from the repository's remotes,
-        # not origin alone, so both are named from origin's URL instead.
-        gitlab_project="${origin_url#*gitlab.com[:/]}"
-        gitlab_project="${gitlab_project%/}"
-        gitlab_project="${gitlab_project%.git}"
-        gitlab_project="${gitlab_project//\//%2F}"
-        if [[ -n "$gitlab_project" ]] && command -v glab >/dev/null 2>&1 \
-           && glab auth status --hostname gitlab.com >/dev/null 2>&1; then
-          lookup_provider="gitlab"
-        fi
-        ;;
+      *[/@]github.com[:/]*) forge=github host=github.com noun=PR ;;
+      *[/@]gitlab.com[:/]*) forge=gitlab host=gitlab.com noun=MR ;;
+      *) return 1 ;;
     esac
+    project="${origin_url#*"$host"[:/]}"
+    project="${project%/}"
+    project="${project%.git}"
+    if [[ -n "$project" ]] && "${forge}_logged_in"; then
+      forge_project="$project"
+      forge_pr_noun="$noun"
+      lookup_forge="$forge"
+    fi
   fi
-  [[ "$lookup_provider" != "none" ]]
+  [[ "$lookup_forge" != "none" ]]
 }
 
-# What the provider calls a pull request, for narration.
-provider_pr_noun() {
-  if [[ "$lookup_provider" == "gitlab" ]]; then
-    echo MR
-  else
-    echo PR
-  fi
+github_logged_in() {
+  command -v gh >/dev/null 2>&1 && gh auth status --hostname github.com >/dev/null 2>&1
+}
+github_tip_prs() {
+  gh api --hostname github.com --paginate "repos/$forge_project/commits/$1/pulls" \
+    --jq '.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")' \
+    2>/dev/null
+}
+github_head_contains() {
+  [[ "$(gh api --hostname github.com "repos/$forge_project/compare/$1...$2" \
+          --jq .status 2>/dev/null || true)" == "ahead" ]]
 }
 
-# The PRs the provider associates with ref $1's tip, one
-# "url<US>head-sha<US>state" line each (state open, closed or merged; any
-# other provider state passes through and counts as neither open nor
-# merged), into tip_prs, and the tip's OID into tip_oid. Returns 1 when the
-# lookup is unavailable, gated off, or fails. Memoized per tip OID; a
-# failed lookup is not, so it reads as unanswered rather than as "no PRs".
+gitlab_logged_in() {
+  command -v glab >/dev/null 2>&1 && glab auth status --hostname gitlab.com >/dev/null 2>&1
+}
+gitlab_tip_prs() {
+  glab api --hostname gitlab.com --paginate \
+    "projects/${forge_project//\//%2F}/repository/commits/$1/merge_requests" \
+    --jq '.[] | [.web_url, (.sha // ""), (if .state == "opened" then "open" else .state end)] | join("\u001f")' \
+    2>/dev/null
+}
+gitlab_head_contains() {
+  [[ "$(glab api --hostname gitlab.com \
+          "projects/${forge_project//\//%2F}/repository/merge_base?refs[]=$1&refs[]=$2" \
+          --jq .id 2>/dev/null || true)" == "$1" ]]
+}
+
+# The forge's PRs associated with ref $1's tip, as <forge>_tip_prs lists
+# them, into tip_prs, and the tip's OID into tip_oid. Returns 1 when the
+# lookup is unavailable, gated off, or fails. Memoized per tip OID; a failed
+# lookup is not, so it reads as unanswered rather than as "no PRs".
 #
 # The lookup keys on the commit, not the branch name, so a branch fetched
 # under a name of its own (`prNNN` for a head of `feat-x`) still resolves,
-# and the memo depends on nothing but the OID it is keyed by. Both APIs list
-# the requests associated with the commit in no guaranteed order — hence
-# --paginate. Fields are split on the unit separator: a whitespace IFS
-# would collapse an empty field and shift the rest. The memo joins a tip's
-# lines with the record separator so each entry stays on one line.
+# and the memo depends on nothing but the OID it is keyed by. The forges
+# list a commit's PRs in no guaranteed order — hence --paginate. Fields are
+# split on the unit separator: a whitespace IFS would collapse an empty
+# field and shift the rest. The memo joins a tip's lines with the record
+# separator so each entry stays on one line.
 prs_memo=$'\n'
 # A command run before each lookup that misses the memo; when it fails,
 # the lookup is not made and the tip counts as unaccounted for.
 lookup_gate=""
-provider_tip_prs() {
+forge_tip_prs() {
   local ref="$1" rest
   tip_prs=""
   tip_oid=""
-  provider_lookup_available || return 1
+  forge_lookup_available || return 1
   tip_oid="$(git rev-parse "$ref" 2>/dev/null)" || return 1
   if [[ "$prs_memo" == *$'\n'"$tip_oid="* ]]; then
     rest="${prs_memo#*$'\n'"$tip_oid="}"
@@ -967,47 +990,16 @@ provider_tip_prs() {
   if [[ -n "$lookup_gate" ]] && ! "$lookup_gate"; then
     return 1
   fi
-  case "$lookup_provider" in
-    github)
-      tip_prs="$(gh api --paginate "repos/{owner}/{repo}/commits/$tip_oid/pulls" \
-                   --jq '.[] | [.html_url, (.head.sha // ""), (if .merged_at != null then "merged" else .state end)] | join("\u001f")' \
-                   2>/dev/null)" || return 1
-      ;;
-    gitlab)
-      tip_prs="$(glab api --hostname gitlab.com --paginate \
-                   "projects/$gitlab_project/repository/commits/$tip_oid/merge_requests" \
-                   --jq '.[] | [.web_url, (.sha // ""), (if .state == "opened" then "open" else .state end)] | join("\u001f")' \
-                   2>/dev/null)" || return 1
-      ;;
-  esac
+  tip_prs="$("${lookup_forge}_tip_prs" "$tip_oid")" || return 1
   prs_memo="$prs_memo$tip_oid=${tip_prs//$'\n'/$'\x1e'}"$'\n'
-}
-
-# Is commit $1 in the history of commit $2, as the provider sees it? Asked
-# of the provider because $2 may be a request head that no local ref holds.
-provider_head_contains() {
-  local tip="$1" head="$2"
-  case "$lookup_provider" in
-    github)
-      [[ "$(gh api "repos/{owner}/{repo}/compare/$tip...$head" \
-              --jq .status 2>/dev/null || true)" == "ahead" ]]
-      ;;
-    gitlab)
-      [[ "$(glab api --hostname gitlab.com "projects/$gitlab_project/repository/merge_base?refs[]=$tip&refs[]=$head" \
-              --jq .id 2>/dev/null || true)" == "$tip" ]]
-      ;;
-    *)
-      return 1
-      ;;
-  esac
 }
 
 # Does ref $1's tip head an open PR? On a match, sets open_pr_url and
 # returns 0.
-provider_open_pr() {
+forge_open_pr() {
   local pr_url head_sha pr_state
   open_pr_url=""
-  provider_tip_prs "$1" || return 1
+  forge_tip_prs "$1" || return 1
   while IFS=$'\x1f' read -r pr_url head_sha pr_state; do
     if [[ "$pr_state" == "open" && "$head_sha" == "$tip_oid" ]]; then
       open_pr_url="$pr_url"
@@ -1022,24 +1014,24 @@ provider_open_pr() {
 #
 # A merged PR accounts for the tip when the tip is in the history of its
 # head: every commit on the branch is then either on the default branch or
-# in that PR, which the provider answers for after its branch is deleted
-# (a head it cannot resolve fails the check, keeping the branch). That
-# covers a branch left behind a head that moved on elsewhere — a merge of
-# the default branch pushed from another clone, say — as well as the exact
-# head. A change that a later commit of the PR undid is kept
-# by that head, not by the default branch.
+# in that PR, which the forge answers for after its branch is deleted (a
+# head it cannot resolve fails the check, keeping the branch). That covers
+# a branch left behind a head that moved on elsewhere — a merge of the
+# default branch pushed from another clone, say — as well as the exact
+# head. A change that a later commit of the PR undid is kept by that head,
+# not by the default branch.
 #
 # A tip that heads an open PR is live work, whatever merged PR also holds
 # it: deleting it on origin would close that PR.
 #
-# Neither API documents what "associated" means for a commit off the
-# default branch, so ancestry is confirmed by the provider rather than
+# Neither forge documents what "associated" means for a commit off the
+# default branch, so ancestry is confirmed by the forge rather than
 # inferred from the association.
 merged_memo=$'\n'
-provider_merged_pr() {
+forge_merged_pr() {
   local ref="$1" url rest pr_url head_sha pr_state
-  provider_tip_prs "$ref" || return 1
-  if provider_open_pr "$ref"; then
+  forge_tip_prs "$ref" || return 1
+  if forge_open_pr "$ref"; then
     return 1
   fi
   if [[ "$merged_memo" == *$'\n'"$tip_oid="* ]]; then
@@ -1049,7 +1041,7 @@ provider_merged_pr() {
     url=""
     while IFS=$'\x1f' read -r pr_url head_sha pr_state; do
       [[ "$pr_state" == "merged" && -n "$head_sha" ]] || continue
-      if [[ "$head_sha" == "$tip_oid" ]] || provider_head_contains "$tip_oid" "$head_sha"; then
+      if [[ "$head_sha" == "$tip_oid" ]] || "${lookup_forge}_head_contains" "$tip_oid" "$head_sha"; then
         url="$pr_url"
         break
       fi
@@ -1074,7 +1066,7 @@ branch_redundant() {
     return 0
   fi
   if branch_patch_match "$ref"; then
-    if provider_open_pr "$ref"; then
+    if forge_open_pr "$ref"; then
       return 1
     fi
     branch_redundant_via="merged as ${branch_patch_commit:0:7}"
@@ -1083,13 +1075,13 @@ branch_redundant() {
   if (( have_merge_tree )) \
      && merged_tree="$(git merge-tree --write-tree "$merge_target" "$ref" 2>/dev/null)"; then
     if [[ "$merged_tree" == "$merge_target_tree" ]]; then
-      if provider_open_pr "$ref"; then
+      if forge_open_pr "$ref"; then
         return 1
       fi
       return 0
     fi
   fi
-  provider_merged_pr "$ref"
+  forge_merged_pr "$ref"
 }
 
 # --- redundant remote branches ------------------------------------------------
@@ -1462,8 +1454,8 @@ if [[ -n "$merge_target" ]]; then
     for branch in "${gone_unmerged[@]}"; do
       # Work in an open PR is in review, not at risk: report it without
       # counting it toward the summary.
-      if provider_open_pr "refs/heads/$branch"; then
-        echo "  kept $branch (upstream gone; heads open $(provider_pr_noun) $open_pr_url)"
+      if forge_open_pr "refs/heads/$branch"; then
+        echo "  kept $branch (upstream gone; heads open $forge_pr_noun $open_pr_url)"
       else
         attention "  kept $branch (upstream gone)"
       fi

@@ -937,9 +937,10 @@ done
 git -C "$ghx" branch mislabeled ghx-squashed
 
 # Fake gh: auth always succeeds; the API is emulated as the post---jq
-# output, keyed by the endpoint path. commits/<oid>/pulls answers one
-# "url<US>head-sha<US>state" line per PR associated with the commit;
-# compare/<base>...<head> answers the comparison's status. Every
+# output, keyed by the endpoint path, which names origin's project.
+# commits/<oid>/pulls answers one "url<US>head-sha<US>state" line per PR
+# associated with the commit; compare/<base>...<head> answers the
+# comparison's status. Every
 # conflicting fixture is associated with a merged PR, so only the checks
 # under test tell them apart: ghx-live is not in PR #77's history
 # (diverged), ghx-onward is ahead of it (behind), and ghx-feeder heads an
@@ -965,18 +966,18 @@ cat > "$sandbox/ghstub/gh" <<STUB
 pr() { printf '%s\037%s\037%s\n' "\$1" "\$2" "\$3"; }
 for a in "\$@"; do
   case "\$a" in
-    */commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
-    */commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
-    */commits/$clean_oid/pulls) pr $pr83 $clean_oid merged ;;
-    */commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
-    */commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */commits/$feeder_oid/pulls) pr $pr80 $feeder_oid open; pr $pr78 $int_head merged ;;
-    */commits/$onward_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */compare/$int_oid...$int_head) echo ahead ;;
-    */compare/$feeder_oid...$int_head) echo ahead ;;
-    */compare/$live_oid...$sq_oid) echo diverged ;;
-    */compare/$onward_oid...$sq_oid) echo behind ;;
+    repos/tidy-test/sandbox/commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
+    repos/tidy-test/sandbox/commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
+    repos/tidy-test/sandbox/commits/$clean_oid/pulls) pr $pr83 $clean_oid merged ;;
+    repos/tidy-test/sandbox/commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
+    repos/tidy-test/sandbox/commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/commits/$feeder_oid/pulls) pr $pr80 $feeder_oid open; pr $pr78 $int_head merged ;;
+    repos/tidy-test/sandbox/commits/$onward_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/compare/$int_oid...$int_head) echo ahead ;;
+    repos/tidy-test/sandbox/compare/$feeder_oid...$int_head) echo ahead ;;
+    repos/tidy-test/sandbox/compare/$live_oid...$sq_oid) echo diverged ;;
+    repos/tidy-test/sandbox/compare/$onward_oid...$sq_oid) echo behind ;;
   esac
 done
 STUB
@@ -1161,9 +1162,10 @@ git -C "$glx" config branch.glx-feeder.remote origin
 git -C "$glx" config branch.glx-feeder.merge refs/heads/glx-feeder
 
 # Fake glab: auth always succeeds; the API is emulated as the post---jq
-# output, keyed by the endpoint path. commits/<oid>/merge_requests answers
-# one "url<US>head-sha<US>state" line per MR; merge_base answers the base's
-# id. Anything unlisted is associated with no MR.
+# output, keyed by the endpoint path, which names origin's project.
+# commits/<oid>/merge_requests answers one "url<US>head-sha<US>state" line
+# per MR; merge_base answers the base's id. Anything unlisted is associated
+# with no MR.
 glx_patch_oid="$(git -C "$glx" rev-parse refs/heads/glx-patch-open)"
 glx_tree_oid="$(git -C "$glx" rev-parse refs/heads/glx-tree-open)"
 glx_sq_oid="$(git -C "$glx" rev-parse refs/heads/glx-squashed)"
@@ -1185,15 +1187,15 @@ echo "\$*" >>"$sandbox/glab.log"
 mr() { printf '%s\037%s\037%s\n' "\$1" "\$2" "\$3"; }
 for a in "\$@"; do
   case "\$a" in
-    */commits/$glx_patch_oid/merge_requests) mr $mr81 $glx_patch_oid open ;;
-    */commits/$glx_tree_oid/merge_requests) mr $mr82 $glx_tree_oid open ;;
-    */commits/$glx_sq_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
-    */commits/$glx_live_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
-    */commits/$glx_int_oid/merge_requests) mr $mr78 $glx_int_head merged ;;
-    */commits/$glx_feeder_oid/merge_requests) mr $mr80 $glx_feeder_oid open; mr $mr78 $glx_int_head merged ;;
-    *"merge_base?refs[]=$glx_int_oid&refs[]=$glx_int_head") echo $glx_int_oid ;;
-    *"merge_base?refs[]=$glx_feeder_oid&refs[]=$glx_int_head") echo $glx_feeder_oid ;;
-    *"merge_base?refs[]=$glx_live_oid&refs[]=$glx_sq_oid") echo $glx_live_base ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_patch_oid/merge_requests) mr $mr81 $glx_patch_oid open ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_tree_oid/merge_requests) mr $mr82 $glx_tree_oid open ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_sq_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_live_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_int_oid/merge_requests) mr $mr78 $glx_int_head merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_feeder_oid/merge_requests) mr $mr80 $glx_feeder_oid open; mr $mr78 $glx_int_head merged ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_int_oid&refs[]=$glx_int_head") echo $glx_int_oid ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_feeder_oid&refs[]=$glx_int_head") echo $glx_feeder_oid ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_live_oid&refs[]=$glx_sq_oid") echo $glx_live_base ;;
   esac
 done
 STUB
@@ -1293,11 +1295,9 @@ assert "branch heading an open MR kept though a merged MR holds it" \
 assert "  … and names its open MR" \
   quiet grep -F "kept glx-feeder (upstream gone; heads open MR $mr80)" <<<"$out_glx"
 assert "  … printed as plain" printed_as plain "kept glx-feeder"
-assert "the MR lookup asks gitlab.com about origin's project, by commit" \
-  quiet grep -F "api --hostname gitlab.com --paginate projects/tidy-test%2Fsandbox/repository/commits/$glx_sq_oid/merge_requests" "$sandbox/glab.log"
 
 # The glab filter against raw JSON shaped like the commits/{sha}/merge_requests
-# response. Keep it in sync with provider_tip_prs in ../git-tidy.
+# response. Keep it in sync with gitlab_tip_prs in ../git-tidy.
 if command -v jq >/dev/null 2>&1; then
   jq_filter='.[] | [.web_url, (.sha // ""), (if .state == "opened" then "open" else .state end)] | join("\u001f")'
   jq_out="$(printf '%s' '[
