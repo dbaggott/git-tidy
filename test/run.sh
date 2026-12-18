@@ -937,9 +937,10 @@ done
 git -C "$ghx" branch mislabeled ghx-squashed
 
 # Fake gh: auth always succeeds; the API is emulated as the post---jq
-# output, keyed by the endpoint path. commits/<oid>/pulls answers one
-# "url<US>head-sha<US>state" line per PR associated with the commit;
-# compare/<base>...<head> answers the comparison's status. Every
+# output, keyed by the endpoint path, which names origin's project.
+# commits/<oid>/pulls answers one "url<US>head-sha<US>state" line per PR
+# associated with the commit; compare/<base>...<head> answers the
+# comparison's status. Every
 # conflicting fixture is associated with a merged PR, so only the checks
 # under test tell them apart: ghx-live is not in PR #77's history
 # (diverged), ghx-onward is ahead of it (behind), and ghx-feeder heads an
@@ -965,18 +966,18 @@ cat > "$sandbox/ghstub/gh" <<STUB
 pr() { printf '%s\037%s\037%s\n' "\$1" "\$2" "\$3"; }
 for a in "\$@"; do
   case "\$a" in
-    */commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
-    */commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
-    */commits/$clean_oid/pulls) pr $pr83 $clean_oid merged ;;
-    */commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
-    */commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */commits/$feeder_oid/pulls) pr $pr80 $feeder_oid open; pr $pr78 $int_head merged ;;
-    */commits/$onward_oid/pulls) pr $pr77 $sq_oid merged ;;
-    */compare/$int_oid...$int_head) echo ahead ;;
-    */compare/$feeder_oid...$int_head) echo ahead ;;
-    */compare/$live_oid...$sq_oid) echo diverged ;;
-    */compare/$onward_oid...$sq_oid) echo behind ;;
+    repos/tidy-test/sandbox/commits/$patch_oid/pulls) pr $pr81 $patch_oid open ;;
+    repos/tidy-test/sandbox/commits/$tree_oid/pulls) pr $pr82 $tree_oid open ;;
+    repos/tidy-test/sandbox/commits/$clean_oid/pulls) pr $pr83 $clean_oid merged ;;
+    repos/tidy-test/sandbox/commits/$sq_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/commits/$int_oid/pulls) pr $pr78 $int_head merged ;;
+    repos/tidy-test/sandbox/commits/$live_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/commits/$feeder_oid/pulls) pr $pr80 $feeder_oid open; pr $pr78 $int_head merged ;;
+    repos/tidy-test/sandbox/commits/$onward_oid/pulls) pr $pr77 $sq_oid merged ;;
+    repos/tidy-test/sandbox/compare/$int_oid...$int_head) echo ahead ;;
+    repos/tidy-test/sandbox/compare/$feeder_oid...$int_head) echo ahead ;;
+    repos/tidy-test/sandbox/compare/$live_oid...$sq_oid) echo diverged ;;
+    repos/tidy-test/sandbox/compare/$onward_oid...$sq_oid) echo behind ;;
   esac
 done
 STUB
@@ -1058,6 +1059,295 @@ if command -v jq >/dev/null 2>&1; then
     test "$jq_out" = "$(printf 'https://x/open\037feedface\037open\nhttps://x/closed\037cafef00d\037closed\nhttps://x/merged\037deadbeef\037merged\nhttps://x/headless\037\037merged')"
 else
   echo "skip: lookup jq-filter test (jq not installed)"
+fi
+
+# --- GitLab MR lookup: the same evidence through glab on a gitlab.com origin -
+# A separate origin keeps these squash merges off the shared default branch.
+git init -q --bare "$sandbox/glx-origin.git"
+git -C "$dev" push -q "$sandbox/glx-origin.git" "refs/heads/$branch:refs/heads/$branch"
+glx_dev="$sandbox/glx-dev"
+git clone -q "$sandbox/glx-origin.git" "$glx_dev" 2>/dev/null
+glx="$sandbox/glx"
+git clone -q "$sandbox/glx-origin.git" "$glx" 2>/dev/null
+# The availability gate requires a gitlab.com origin: point the remote URL
+# at gitlab.com, with a port the project path must not take in, and rewrite
+# the actual transport back to the sandbox.
+git -C "$glx" remote set-url origin ssh://git@gitlab.com:22/tidy-test/sandbox.git
+git -C "$glx" config url."$sandbox/glx-origin.git".insteadOf ssh://git@gitlab.com:22/tidy-test/sandbox.git
+
+# glx-patch-open: squash-merged as is, so its patch matches, but an open MR
+# holding the same tip keeps it live.
+git -C "$glx" switch -qc glx-patch-open --no-track "origin/$branch"
+echo patch-open > "$glx/glx-patch-open.txt"
+git -C "$glx" add glx-patch-open.txt
+git -C "$glx" commit -qm glx-patch-open-work
+git -C "$glx" push -q -u origin glx-patch-open
+git -C "$glx_dev" fetch -q origin
+quiet git -C "$glx_dev" merge --squash origin/glx-patch-open
+git -C "$glx_dev" commit -qm "glx-patch-open (!81)"
+git -C "$glx_dev" push -q origin "HEAD:refs/heads/$branch"
+
+# glx-tree-open: the default branch replays two commits separately, so only
+# tree equality matches; its open MR protects it.
+git -C "$glx" fetch -q origin
+git -C "$glx" switch -qc glx-tree-open --no-track "origin/$branch"
+echo tree-one > "$glx/glx-tree-one.txt"
+git -C "$glx" add glx-tree-one.txt
+git -C "$glx" commit -qm glx-tree-open-one
+echo tree-two > "$glx/glx-tree-two.txt"
+git -C "$glx" add glx-tree-two.txt
+git -C "$glx" commit -qm glx-tree-open-two
+git -C "$glx" push -q -u origin glx-tree-open
+git -C "$glx_dev" fetch -q origin
+echo tree-one > "$glx_dev/glx-tree-one.txt"
+git -C "$glx_dev" add glx-tree-one.txt
+git -C "$glx_dev" commit -qm glx-tree-open-one-landed
+echo tree-two > "$glx_dev/glx-tree-two.txt"
+git -C "$glx_dev" add glx-tree-two.txt
+git -C "$glx_dev" commit -qm glx-tree-open-two-landed
+git -C "$glx_dev" push -q origin "HEAD:refs/heads/$branch"
+git -C "$glx_dev" push -q origin --delete glx-patch-open glx-tree-open
+git -C "$glx" fetch -q --prune origin
+
+# glx-squashed: squash-merged with edits, then its territory rewritten — only
+# the MR lookup can vouch.
+git -C "$glx" switch -qc glx-squashed --no-track "origin/$branch"
+echo first > "$glx/glx.txt"
+git -C "$glx" add glx.txt
+git -C "$glx" commit -qm glx-squashed-work
+git -C "$glx" push -q -u origin glx-squashed
+git -C "$glx_dev" fetch -q origin
+quiet git -C "$glx_dev" merge --squash origin/glx-squashed
+echo second >> "$glx_dev/glx.txt"
+git -C "$glx_dev" add glx.txt
+git -C "$glx_dev" commit -qm "glx-squashed (!77)"
+echo third > "$glx_dev/glx.txt"
+git -C "$glx_dev" commit -qam glx-rewrite
+git -C "$glx_dev" push -q origin "HEAD:refs/heads/$branch"
+
+# glx-live: conflicts the same way; the merged MR it is associated with does
+# not hold its tip, so it is kept.
+git -C "$glx" switch -qc glx-live --no-track "origin/$branch"
+echo mine > "$glx/glx.txt"
+git -C "$glx" add glx.txt
+git -C "$glx" commit -qm glx-live-work
+git -C "$glx" push -q -u origin glx-live
+git -C "$glx" switch -q "$branch"
+
+# glx-interior: one commit behind the head of a merged MR.
+git -C "$glx" switch -qc glx-interior --no-track "origin/$branch"
+echo first > "$glx/glx-interior.txt"
+git -C "$glx" add glx-interior.txt
+git -C "$glx" commit -qm glx-interior-work
+echo second > "$glx/glx-interior.txt"
+git -C "$glx" commit -qam glx-interior-moved-on
+git -C "$glx" push -q origin HEAD:refs/heads/glx-interior-head
+glx_int_head="$(git -C "$glx" rev-parse HEAD)"
+git -C "$glx" switch -q "$branch"
+git -C "$glx" branch -qf glx-interior "$glx_int_head~1"
+git -C "$glx_dev" fetch -q origin
+quiet git -C "$glx_dev" merge --squash origin/glx-interior-head
+git -C "$glx_dev" commit -qm "glx-interior (!78)"
+echo third > "$glx_dev/glx-interior.txt"
+git -C "$glx_dev" commit -qam glx-interior-rewrite
+git -C "$glx_dev" push -q origin "HEAD:refs/heads/$branch" ":refs/heads/glx-interior-head"
+git -C "$glx" fetch -q --prune origin
+
+# glx-feeder: in a merged MR's history, but heads an open MR of its own.
+git -C "$glx" switch -qc glx-feeder --no-track glx-live~1
+echo feeder > "$glx/glx.txt"
+git -C "$glx" add glx.txt
+git -C "$glx" commit -qm glx-feeder-work
+git -C "$glx" switch -q "$branch"
+git -C "$glx" config branch.glx-feeder.remote origin
+git -C "$glx" config branch.glx-feeder.merge refs/heads/glx-feeder
+
+# Fake glab: auth always succeeds; the API is emulated as the post---jq
+# output, keyed by the endpoint path, which names origin's project.
+# commits/<oid>/merge_requests answers one "url<US>head-sha<US>state" line
+# per MR; merge_base answers the base's id. Anything unlisted is associated
+# with no MR.
+glx_patch_oid="$(git -C "$glx" rev-parse refs/heads/glx-patch-open)"
+glx_tree_oid="$(git -C "$glx" rev-parse refs/heads/glx-tree-open)"
+glx_sq_oid="$(git -C "$glx" rev-parse refs/heads/glx-squashed)"
+glx_live_oid="$(git -C "$glx" rev-parse refs/heads/glx-live)"
+glx_int_oid="$(git -C "$glx" rev-parse refs/heads/glx-interior)"
+glx_feeder_oid="$(git -C "$glx" rev-parse refs/heads/glx-feeder)"
+glx_live_base="$(git -C "$glx" merge-base glx-live glx-squashed)"
+mr77="https://gitlab.com/tidy-test/sandbox/-/merge_requests/77"
+mr78="https://gitlab.com/tidy-test/sandbox/-/merge_requests/78"
+mr80="https://gitlab.com/tidy-test/sandbox/-/merge_requests/80"
+mr81="https://gitlab.com/tidy-test/sandbox/-/merge_requests/81"
+mr82="https://gitlab.com/tidy-test/sandbox/-/merge_requests/82"
+mkdir -p "$sandbox/glabstub"
+cat > "$sandbox/glabstub/glab" <<STUB
+#!/bin/sh
+echo "\$*" >>"$sandbox/glab.log"
+[ "\$1" = "auth" ] && exit 0
+[ "\$1" = "api" ] || exit 0
+mr() { printf '%s\037%s\037%s\n' "\$1" "\$2" "\$3"; }
+for a in "\$@"; do
+  case "\$a" in
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_patch_oid/merge_requests) mr $mr81 $glx_patch_oid open ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_tree_oid/merge_requests) mr $mr82 $glx_tree_oid open ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_sq_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_live_oid/merge_requests) mr $mr77 $glx_sq_oid merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_int_oid/merge_requests) mr $mr78 $glx_int_head merged ;;
+    projects/tidy-test%2Fsandbox/repository/commits/$glx_feeder_oid/merge_requests) mr $mr80 $glx_feeder_oid open; mr $mr78 $glx_int_head merged ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_int_oid&refs[]=$glx_int_head") echo $glx_int_oid ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_feeder_oid&refs[]=$glx_int_head") echo $glx_feeder_oid ;;
+    "projects/tidy-test%2Fsandbox/repository/merge_base?refs[]=$glx_live_oid&refs[]=$glx_sq_oid") echo $glx_live_base ;;
+  esac
+done
+STUB
+chmod +x "$sandbox/glabstub/glab"
+# A gh that is not logged in, beside it, so a github.com origin below can't
+# reach a real gh on the developer's PATH.
+printf '#!/bin/sh\nexit 1\n' > "$sandbox/glabstub/gh"
+chmod +x "$sandbox/glabstub/gh"
+
+# Closed gates: each run leaves glx-squashed, which only the lookup could
+# vouch for, where it is, and asks glab nothing beyond auth.
+glg="$sandbox/glx-gates"
+git clone -q "$sandbox/glx-origin.git" "$glg" 2>/dev/null
+git -C "$glg" remote set-url origin https://gitlab.com/tidy-test/sandbox.git
+git -C "$glg" config url."$sandbox/glx-origin.git".insteadOf https://gitlab.com/tidy-test/sandbox.git
+git -C "$glg" config --add url."$sandbox/glx-origin.git".insteadOf https://github.com/tidy-test/sandbox.git
+git -C "$glg" switch -qc glx-squashed --track origin/glx-squashed
+git -C "$glg" switch -q "$branch"
+glx_gate() {
+  local desc="$1" path="$2" status=0 out
+  shift 2
+  : >"$sandbox/glab.log"
+  out="$( (cd "$glg" && PATH="$path" run_tidy "$@") 2>&1 )" || status=$?
+  assert "tidy exits 0 when $desc" test "$status" -eq 0
+  assert "  … conflicted branch kept" quiet git -C "$glg" show-ref --verify refs/heads/glx-squashed
+  assert_not "  … and no MR is cited" quiet grep "merged as\|MR" <<<"$out"
+  assert_not "  … and glab is not asked" quiet grep "^api" "$sandbox/glab.log"
+  assert_not "  … though origin was reachable" quiet grep "fetch failed" <<<"$out"
+}
+# PATH with every directory holding a glab or gh left out, and git and
+# bash linked back in from wherever they were.
+mkdir -p "$sandbox/noglab-bin"
+ln -s "$(command -v git)" "$sandbox/noglab-bin/git"
+ln -s "$(command -v "$TIDY_BASH")" "$sandbox/noglab-bin/$(basename "$TIDY_BASH")"
+noglab_path="$sandbox/noglab-bin"
+IFS=: read -ra path_dirs <<<"$PATH"
+for d in "${path_dirs[@]}"; do
+  [[ -x "$d/glab" || -x "$d/gh" ]] || noglab_path="$noglab_path:$d"
+done
+glx_gate "glab is not on PATH" "$noglab_path"
+mkdir -p "$sandbox/glabstub-noauth"
+cat > "$sandbox/glabstub-noauth/glab" <<STUB
+#!/bin/sh
+echo "\$*" >>"$sandbox/glab.log"
+exit 1
+STUB
+chmod +x "$sandbox/glabstub-noauth/glab"
+glx_gate "glab auth fails" "$sandbox/glabstub-noauth:$PATH"
+glx_gate "fetching offline" "$sandbox/glabstub:$PATH" --offline
+git -C "$glg" remote set-url origin https://github.com/tidy-test/sandbox.git
+glx_gate "origin is github.com" "$sandbox/glabstub:$PATH"
+git -C "$glg" remote set-url origin https://gitlab.com/tidy-test/sandbox.git
+# A refused push is found before any lookup of the remote branch.
+git -C "$glg" branch -q -D glx-squashed
+git -C "$glg" config tidy.remote.branchScope all
+git -C "$glg" config protocol.ext.allow always
+git -C "$glg" config remote.origin.pushurl \
+  "ext::sh -c echo% 'remote:% Permission% to% tidy-test/sandbox.git% denied.'% >&2;% exit% 1"
+: >"$sandbox/glab.log"
+out_glg="$( (cd "$glg" && PATH="$sandbox/glabstub:$PATH" run_tidy) 2>&1 )" || true
+assert "refused push skips cleanup before a GitLab lookup" \
+  quiet grep "skipping remote branch cleanup (no push access to origin)" <<<"$out_glg"
+assert_not "  … and no lookup was made" quiet grep "merge_requests" "$sandbox/glab.log"
+assert "  … and the branch is kept on origin" \
+  quiet grep "refs/heads/glx-squashed$" <<<"$(git ls-remote --heads "$sandbox/glx-origin.git")"
+
+# Lookup open: the merged MRs vouch; live work stays.
+glx_status=0
+: >"$sandbox/glab.log"
+out_glx="$( (cd "$glx" && PATH="$sandbox/glabstub:$PATH" run_tidy) 2>&1 )" || glx_status=$?
+assert "tidy exits 0 with MR lookup" test "$glx_status" -eq 0
+assert "conflicted merged remote branch deleted with MR citation" \
+  quiet grep -F "deleted origin/glx-squashed (merged as $mr77)" <<<"$out_glx"
+assert "conflicted merged local branch deleted with MR citation" \
+  quiet grep -F "deleted branch (merged as $mr77)" <<<"$out_glx"
+assert_not "merged MR's remote branch gone from origin" \
+  quiet grep "refs/heads/glx-squashed$" <<<"$(git ls-remote --heads "$sandbox/glx-origin.git")"
+assert "interior commit of a merged MR deleted with citation" \
+  quiet grep -F "deleted branch (merged as $mr78)" <<<"$out_glx"
+assert_not "branch behind a merged MR's head deleted" \
+  quiet git -C "$glx" show-ref --verify refs/heads/glx-interior
+assert "conflicted branch no merged MR holds kept locally" \
+  quiet git -C "$glx" show-ref --verify refs/heads/glx-live
+assert "  … and on origin" \
+  quiet grep "refs/heads/glx-live$" <<<"$(git ls-remote --heads "$sandbox/glx-origin.git")"
+assert_not "  … with nothing said about it" quiet grep "glx-live" <<<"$out_glx"
+assert "patch-matched branch heading an open MR kept" \
+  quiet git -C "$glx" show-ref --verify refs/heads/glx-patch-open
+assert "  … and names its open MR" \
+  quiet grep -F "kept glx-patch-open (upstream gone; heads open MR $mr81)" <<<"$out_glx"
+assert "tree-equal branch heading an open MR kept" \
+  quiet git -C "$glx" show-ref --verify refs/heads/glx-tree-open
+assert "  … and names its open MR" \
+  quiet grep -F "kept glx-tree-open (upstream gone; heads open MR $mr82)" <<<"$out_glx"
+assert "branch heading an open MR kept though a merged MR holds it" \
+  quiet git -C "$glx" show-ref --verify refs/heads/glx-feeder
+assert "  … and names its open MR" \
+  quiet grep -F "kept glx-feeder (upstream gone; heads open MR $mr80)" <<<"$out_glx"
+assert "  … printed as plain" printed_as plain "kept glx-feeder"
+
+# Origin URL forms: the project the lookup asks about is read from origin's
+# URL, whatever form it takes. glx-live is still on origin, and only the
+# lookup can judge it, so each run asks the forge about it; the stand-in CLIs
+# answer nothing and log the endpoint they were asked.
+fpx="$sandbox/forge-paths"
+git clone -q "$sandbox/glx-origin.git" "$fpx" 2>/dev/null
+git -C "$fpx" switch -qc glx-live --track origin/glx-live
+git -C "$fpx" switch -q "$branch"
+mkdir -p "$sandbox/forgelog"
+for cli in gh glab; do
+  cat > "$sandbox/forgelog/$cli" <<STUB
+#!/bin/sh
+[ "\$1" = "auth" ] && exit 0
+echo "\$*" >>"$sandbox/forge.log"
+STUB
+  chmod +x "$sandbox/forgelog/$cli"
+done
+lookup_endpoint() {
+  git -C "$fpx" remote set-url origin "$1"
+  git -C "$fpx" config url."$sandbox/glx-origin.git".insteadOf "$1"
+  : >"$sandbox/forge.log"
+  (cd "$fpx" && PATH="$sandbox/forgelog:$PATH" run_tidy) >/dev/null 2>&1 || true
+  grep -oE '(repos|projects)/[^ ]+/commits/' "$sandbox/forge.log" | head -n 1
+}
+while read -r origin_form endpoint; do
+  assert "lookup on origin $origin_form asks $endpoint" \
+    test "$(lookup_endpoint "$origin_form")" = "$endpoint"
+done <<'FORMS'
+git@github.com:tidy-test/sandbox.git repos/tidy-test/sandbox/commits/
+git@github.com:/tidy-test/sandbox repos/tidy-test/sandbox/commits/
+ssh://git@github.com/tidy-test/sandbox.git repos/tidy-test/sandbox/commits/
+https://tidy-user@github.com:443/tidy-test/sandbox/ repos/tidy-test/sandbox/commits/
+git@gitlab.com:123/sandbox.git projects/123%2Fsandbox/repository/commits/
+git@gitlab.com:group/sub/sandbox.git projects/group%2Fsub%2Fsandbox/repository/commits/
+FORMS
+assert "  … and glx-live is still kept" quiet git -C "$fpx" show-ref --verify refs/heads/glx-live
+
+# The glab filter against raw JSON shaped like the commits/{sha}/merge_requests
+# response. Keep it in sync with gitlab_tip_prs in ../git-tidy.
+if command -v jq >/dev/null 2>&1; then
+  jq_filter='.[] | [.web_url, (.sha // ""), (if .state == "opened" then "open" else .state end)] | join("\u001f")'
+  jq_out="$(printf '%s' '[
+    {"state": "opened", "sha": "feedface", "web_url": "https://x/open"},
+    {"state": "closed", "sha": "cafef00d", "web_url": "https://x/closed"},
+    {"state": "merged", "sha": "deadbeef", "web_url": "https://x/merged"},
+    {"state": "merged", "sha": null, "web_url": "https://x/headless"}
+  ]' | jq -r "$jq_filter")"
+  assert "glab lookup jq lists each MR's URL, head and open/closed/merged state" \
+    test "$jq_out" = "$(printf 'https://x/open\037feedface\037open\nhttps://x/closed\037cafef00d\037closed\nhttps://x/merged\037deadbeef\037merged\nhttps://x/headless\037\037merged')"
+else
+  echo "skip: glab lookup jq-filter test (jq not installed)"
 fi
 
 # --- --self-upgrade routes a Homebrew-managed install through brew ----------
