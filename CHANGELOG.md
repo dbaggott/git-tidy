@@ -2,6 +2,10 @@
 
 <!-- releases below -->
 
+## 2.5.1 — 2026-12-18
+
+- Accepting the upgrade offer, or running `git tidy --self-upgrade`, on a Homebrew install no longer has Homebrew ask for confirmation a second time.
+
 ## 2.5.0 — 2026-12-18
 
 - On a gitlab.com origin with `glab` installed and logged in, a branch whose merge request was squash-merged with edits, or whose tip is behind a merged MR's head, is now cleaned and cited as `merged as <MR URL>`. A branch whose tip heads an open MR is kept, and a kept branch whose upstream is gone names it (`heads open MR <URL>`).

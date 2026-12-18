@@ -1,1 +1,0 @@
-- Accepting the upgrade offer, or running `git tidy --self-upgrade`, on a Homebrew install no longer has Homebrew ask for confirmation a second time.
