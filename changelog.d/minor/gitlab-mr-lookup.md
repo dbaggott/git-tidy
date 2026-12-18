@@ -1,1 +1,0 @@
-- On a gitlab.com origin with `glab` installed and logged in, a branch whose merge request was squash-merged with edits, or whose tip is behind a merged MR's head, is now cleaned and cited as `merged as <MR URL>`. A branch whose tip heads an open MR is kept, and a kept branch whose upstream is gone names it (`heads open MR <URL>`).

@@ -1,1 +1,0 @@
-- The GitHub PR lookup now asks about origin's repository on github.com. Before, a clone with another remote, such as `upstream`, could have `gh` look up PRs in that remote's repository instead.
