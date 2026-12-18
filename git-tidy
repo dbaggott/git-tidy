@@ -891,6 +891,7 @@ branch_patch_match() {
 # "PR" below means either kind of request.
 
 lookup_provider=""  # probed lazily on the first lookup: github / gitlab / none
+gitlab_project=""   # origin's URL-encoded project path, for gitlab
 provider_lookup_available() {
   if [[ -z "$lookup_provider" ]]; then
     lookup_provider="none"
@@ -908,7 +909,14 @@ provider_lookup_available() {
         fi
         ;;
       *[/@]gitlab.com[:/]*)
-        if command -v glab >/dev/null 2>&1 && glab auth status >/dev/null 2>&1; then
+        # glab infers its host and project from the repository's remotes,
+        # not origin alone, so both are named from origin's URL instead.
+        gitlab_project="${origin_url#*gitlab.com[:/]}"
+        gitlab_project="${gitlab_project%/}"
+        gitlab_project="${gitlab_project%.git}"
+        gitlab_project="${gitlab_project//\//%2F}"
+        if [[ -n "$gitlab_project" ]] && command -v glab >/dev/null 2>&1 \
+           && glab auth status --hostname gitlab.com >/dev/null 2>&1; then
           lookup_provider="gitlab"
         fi
         ;;
@@ -966,8 +974,8 @@ provider_tip_prs() {
                    2>/dev/null)" || return 1
       ;;
     gitlab)
-      # :fullpath, unlike :id, needs no extra request to resolve the project.
-      tip_prs="$(glab api --paginate "projects/:fullpath/repository/commits/$tip_oid/merge_requests" \
+      tip_prs="$(glab api --hostname gitlab.com --paginate \
+                   "projects/$gitlab_project/repository/commits/$tip_oid/merge_requests" \
                    --jq '.[] | [.web_url, (.sha // ""), (if .state == "opened" then "open" else .state end)] | join("\u001f")' \
                    2>/dev/null)" || return 1
       ;;
@@ -985,7 +993,7 @@ provider_head_contains() {
               --jq .status 2>/dev/null || true)" == "ahead" ]]
       ;;
     gitlab)
-      [[ "$(glab api "projects/:fullpath/repository/merge_base?refs[]=$tip&refs[]=$head" \
+      [[ "$(glab api --hostname gitlab.com "projects/$gitlab_project/repository/merge_base?refs[]=$tip&refs[]=$head" \
               --jq .id 2>/dev/null || true)" == "$tip" ]]
       ;;
     *)

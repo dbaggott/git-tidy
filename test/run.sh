@@ -1293,8 +1293,8 @@ assert "branch heading an open MR kept though a merged MR holds it" \
 assert "  … and names its open MR" \
   quiet grep -F "kept glx-feeder (upstream gone; heads open MR $mr80)" <<<"$out_glx"
 assert "  … printed as plain" printed_as plain "kept glx-feeder"
-assert "the MR lookup asks glab for commit-keyed MRs" \
-  quiet grep -F "api --paginate projects/:fullpath/repository/commits/$glx_sq_oid/merge_requests" "$sandbox/glab.log"
+assert "the MR lookup asks gitlab.com about origin's project, by commit" \
+  quiet grep -F "api --hostname gitlab.com --paginate projects/tidy-test%2Fsandbox/repository/commits/$glx_sq_oid/merge_requests" "$sandbox/glab.log"
 
 # The glab filter against raw JSON shaped like the commits/{sha}/merge_requests
 # response. Keep it in sync with provider_tip_prs in ../git-tidy.
