@@ -2,6 +2,12 @@
 
 <!-- releases below -->
 
+## 2.5.0 — 2026-12-18
+
+- On a gitlab.com origin with `glab` installed and logged in, a branch whose merge request was squash-merged with edits, or whose tip is behind a merged MR's head, is now cleaned and cited as `merged as <MR URL>`. A branch whose tip heads an open MR is kept, and a kept branch whose upstream is gone names it (`heads open MR <URL>`).
+
+- The GitHub PR lookup now asks about origin's repository on github.com. Before, a clone with another remote, such as `upstream`, could have `gh` look up PRs in that remote's repository instead.
+
 ## 2.4.8 — 2026-12-16
 
 Patch-identical squash merges are cleaned without `gh`, including after later default-branch edits and reversions. Branches whose tip heads an open PR are kept so cleanup does not close that PR.
