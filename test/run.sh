@@ -1393,7 +1393,7 @@ case "\$1" in
 JSON
     ;;
   --repository) echo "$sandbox/tap-repo" ;;
-  *) echo "brew-stub: \$*" ;;
+  *) echo "brew-stub: \$* no-ask=\${HOMEBREW_NO_ASK:-}" ;;
 esac
 STUB
 chmod +x "$sandbox/stubbin/brew"
@@ -1402,6 +1402,7 @@ out_bu="$(PATH="$sandbox/stubbin:$PATH" "$TIDY_BASH" "$sandbox/homebrew/bin/git-
 assert "--self-upgrade exits 0 for a brew install" test "$bu_status" -eq 0
 assert "brew install detected" quiet grep "Homebrew install detected" <<<"$out_bu"
 assert "upgrade routed through brew" quiet grep "brew-stub: upgrade git-tidy" <<<"$out_bu"
+assert "brew upgrades without asking again" quiet grep "brew-stub: upgrade git-tidy no-ask=1" <<<"$out_bu"
 assert_not "curl installer not run for a brew install" quiet grep "fetching latest installer" <<<"$out_bu"
 assert "tap refreshed before upgrade" \
   test "$(git -C "$sandbox/tap-repo" rev-parse HEAD)" = "$(git -C "$sandbox/tap-origin.git" rev-parse HEAD)"
