@@ -1297,6 +1297,43 @@ assert "  … and names its open MR" \
   quiet grep -F "kept glx-feeder (upstream gone; heads open MR $mr80)" <<<"$out_glx"
 assert "  … printed as plain" printed_as plain "kept glx-feeder"
 
+# Origin URL forms: the project the lookup asks about is read from origin's
+# URL, whatever form it takes. glx-live is still on origin, and only the
+# lookup can judge it, so each run asks the forge about it; the stand-in CLIs
+# answer nothing and log the endpoint they were asked.
+fpx="$sandbox/forge-paths"
+git clone -q "$sandbox/glx-origin.git" "$fpx" 2>/dev/null
+git -C "$fpx" switch -qc glx-live --track origin/glx-live
+git -C "$fpx" switch -q "$branch"
+mkdir -p "$sandbox/forgelog"
+for cli in gh glab; do
+  cat > "$sandbox/forgelog/$cli" <<STUB
+#!/bin/sh
+[ "\$1" = "auth" ] && exit 0
+echo "\$*" >>"$sandbox/forge.log"
+STUB
+  chmod +x "$sandbox/forgelog/$cli"
+done
+lookup_endpoint() {
+  git -C "$fpx" remote set-url origin "$1"
+  git -C "$fpx" config url."$sandbox/glx-origin.git".insteadOf "$1"
+  : >"$sandbox/forge.log"
+  (cd "$fpx" && PATH="$sandbox/forgelog:$PATH" run_tidy) >/dev/null 2>&1 || true
+  grep -oE '(repos|projects)/[^ ]+/commits/' "$sandbox/forge.log" | head -n 1
+}
+while read -r origin_form endpoint; do
+  assert "lookup on origin $origin_form asks $endpoint" \
+    test "$(lookup_endpoint "$origin_form")" = "$endpoint"
+done <<'FORMS'
+git@github.com:tidy-test/sandbox.git repos/tidy-test/sandbox/commits/
+git@github.com:/tidy-test/sandbox repos/tidy-test/sandbox/commits/
+ssh://git@github.com/tidy-test/sandbox.git repos/tidy-test/sandbox/commits/
+https://tidy-user@github.com:443/tidy-test/sandbox/ repos/tidy-test/sandbox/commits/
+git@gitlab.com:123/sandbox.git projects/123%2Fsandbox/repository/commits/
+git@gitlab.com:group/sub/sandbox.git projects/group%2Fsub%2Fsandbox/repository/commits/
+FORMS
+assert "  … and glx-live is still kept" quiet git -C "$fpx" show-ref --verify refs/heads/glx-live
+
 # The glab filter against raw JSON shaped like the commits/{sha}/merge_requests
 # response. Keep it in sync with gitlab_tip_prs in ../git-tidy.
 if command -v jq >/dev/null 2>&1; then
