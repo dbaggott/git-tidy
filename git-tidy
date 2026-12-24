@@ -15,7 +15,8 @@ print_usage() {
   cat <<'EOF'
 git-tidy — return a repository to a clean baseline: delete branches,
 worktrees, and leftover folders whose work the default branch already
-contains, then sync the checkout to a fresh default branch.
+contains, or that a closed pull request keeps, then sync the checkout
+to a fresh default branch.
 
 Usage: git tidy [-i|--interactive] [--offline] [DIR...]
 
@@ -42,10 +43,18 @@ contains its tip (needs the gh CLI and a github.com origin, or the glab
 CLI and a gitlab.com origin, logged in). A tip an open PR or MR heads
 is never redundant. A later revert on the default branch does not keep
 a branch: its work landed when it was merged, and a squash commit keeps
-it recoverable. Everything else is left alone: branches with unmerged
-work (reported when their upstream is gone, with the open PR or MR the
-tip heads, if any), worktrees with uncommitted changes, and folders
-holding unsaved files.
+it recoverable.
+
+A local branch whose tip heads a GitHub PR into the default branch that
+was closed unmerged goes the same way, with its worktree: the work was
+dropped, and GitHub keeps the PR's commits (git fetch origin
+pull/<number>/head:<branch> brings them back). Its branch on origin
+stays, since tidy can't tell who else still uses it.
+
+Everything else is left alone: branches with unmerged work (reported
+when their upstream is gone, with the open PR or MR the tip heads, if
+any), worktrees with uncommitted changes, and folders holding unsaved
+files.
 
 Options:
   -i, --interactive   Ask before each destructive action. A section
@@ -901,6 +910,10 @@ branch_patch_match() {
 #                                   merged, or anything else for neither
 #   <forge>_head_contains TIP HEAD  commit TIP is in the history of HEAD,
 #                                   which may be a PR head no local ref holds
+#   <forge>_abandoned_pr OID        sets abandoned_pr_url to a PR into the
+#                                   default branch headed by commit OID that
+#                                   was closed unmerged and whose commits the
+#                                   forge keeps for good; returns 1 for none
 # They address origin's project as $forge_project, from origin's own URL:
 # the CLIs infer a project from the repository's remotes, not origin alone.
 
@@ -956,6 +969,34 @@ github_head_contains() {
           --jq .status 2>/dev/null || true)" == "ahead" ]]
 }
 
+# GitHub's commit lookup leaves out PRs closed unmerged, so they are found
+# through the refs it keeps for every PR's head, which also proves that the
+# commits outlive the branch. The base must be the default branch because
+# GitHub itself may close a PR whose base branch is deleted.
+github_pull_heads=""
+github_pull_heads_read=0
+github_abandoned_pr() {
+  local tip="$1" oid ref number pr url state merged_at base
+  abandoned_pr_url=""
+  if (( ! github_pull_heads_read )); then
+    github_pull_heads="$(git ls-remote origin 'refs/pull/*/head' 2>/dev/null)" || github_pull_heads=""
+    github_pull_heads_read=1
+  fi
+  while IFS=$'\t' read -r oid ref; do
+    [[ "$oid" == "$tip" ]] || continue
+    number="${ref#refs/pull/}"
+    number="${number%/head}"
+    pr="$(gh api --hostname github.com "repos/$forge_project/pulls/$number" \
+            --jq '[.html_url, .state, (.merged_at // ""), .base.ref] | join("\u001f")' \
+            2>/dev/null)" || continue
+    IFS=$'\x1f' read -r url state merged_at base <<<"$pr"
+    [[ "$state" == "closed" && -z "$merged_at" && "$base" == "$default_branch" ]] || continue
+    abandoned_pr_url="$url"
+    return 0
+  done <<<"$github_pull_heads"
+  return 1
+}
+
 gitlab_logged_in() {
   command -v glab >/dev/null 2>&1 && glab auth status --hostname gitlab.com >/dev/null 2>&1
 }
@@ -969,6 +1010,12 @@ gitlab_head_contains() {
   [[ "$(glab api --hostname gitlab.com \
           "projects/${forge_project//\//%2F}/repository/merge_base?refs[]=$1&refs[]=$2" \
           --jq .id 2>/dev/null || true)" == "$1" ]]
+}
+
+# GitLab drops a closed MR's head ref after a while, so none vouches for
+# commits whose branch is gone.
+gitlab_abandoned_pr() {
+  return 1
 }
 
 # The forge's PRs associated with ref $1's tip, as <forge>_tip_prs lists
@@ -1062,6 +1109,20 @@ forge_merged_pr() {
   fi
   [[ -n "$url" ]] || return 1
   branch_redundant_via="merged as $url"
+}
+
+# Does a PR closed unmerged account for ref $1's tip? On a match, sets
+# branch_redundant_via to a citation and returns 0. The tip must be the PR's
+# head exactly: anything committed since is work the PR does not hold. An
+# open PR on the same tip means the work goes on.
+forge_abandoned_pr() {
+  local ref="$1"
+  forge_tip_prs "$ref" || return 1
+  if forge_open_pr "$ref"; then
+    return 1
+  fi
+  "${lookup_forge}_abandoned_pr" "$tip_oid" || return 1
+  branch_redundant_via="closed unmerged: $abandoned_pr_url"
 }
 
 # Does the default branch already contain all work on ref $1? True when the
@@ -1268,7 +1329,9 @@ if [[ -n "$merge_target" ]]; then
     if [[ "$name" == "$default_branch" ]]; then
       continue
     fi
-    if branch_redundant "refs/heads/$name"; then
+    # A dropped PR clears only this clone's copy: nothing here can tell who
+    # else still uses the branch on origin.
+    if branch_redundant "refs/heads/$name" || forge_abandoned_pr "refs/heads/$name"; then
       redundant_local+=("$name")
       redundant_local_via+=("$branch_redundant_via")
     elif [[ "$track" == "[gone]" ]]; then
@@ -1299,7 +1362,9 @@ if [[ -n "$merge_target" ]]; then
     local_plan=()
     local_changed=()
     to_ask=()
-    for branch in "${redundant_local[@]}"; do
+    for i in "${!redundant_local[@]}"; do
+      branch="${redundant_local[$i]}"
+      via="${redundant_local_via[$i]}"
       wt="$(worktree_for "$branch")"
       plan="plain"
       ask=0
@@ -1351,7 +1416,7 @@ if [[ -n "$merge_target" ]]; then
       local_wt+=("$wt")
       local_plan+=("$plan")
       local_changed+=("$changed_example")
-      (( ask )) && to_ask+=("$to_ask_item")
+      (( ask )) && to_ask+=("$to_ask_item${via:+ ($via)}")
     done
     if [[ "$local_decision" == "prompt" || "$worktree_decision" == "prompt" ]]; then
       ask_batch "clean up" ${to_ask[@]+"${to_ask[@]}"}
@@ -1384,7 +1449,7 @@ if [[ -n "$merge_target" ]]; then
           ;;
         main)
           announce_unless_declined "$local_decision" "$branch"
-          if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
+          if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch${via:+ ($via)}?"; then
             declined "    skipped"
             continue
           fi
@@ -1423,7 +1488,7 @@ if [[ -n "$merge_target" ]]; then
         secondary)
           # Remove the worktree (its own decision), then the branch.
           announce_unless_declined "$worktree_decision" "$branch"
-          if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
+          if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch${via:+; $via})?"; then
             declined "    skipped (worktree kept)"
             continue
           fi
@@ -1441,7 +1506,7 @@ if [[ -n "$merge_target" ]]; then
         continue
       fi
       announce_unless_declined "$local_decision" "$branch"
-      if ! should_act "$local_decision" "    delete branch $branch?"; then
+      if ! should_act "$local_decision" "    delete branch $branch${via:+ ($via)}?"; then
         declined "    skipped"
         continue
       fi
