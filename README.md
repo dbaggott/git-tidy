@@ -49,7 +49,7 @@ git tidy -i                             # interactive with prompts (for before y
 
 ## Configuration
 
-The defaults are sensible, and unmerged or unsaved work is never deleted.
+The defaults are sensible, and work that exists nowhere else is never deleted. A branch is redundant when its work was merged, or when its GitHub pull request into the default branch was closed unmerged with nothing committed since. GitHub keeps a closed pull request's commits: bring them back with `git fetch origin pull/<number>/head:<branch>`.
 
 | Key | Default | Decides what happens to |
 | :--- | :--- | :--- |

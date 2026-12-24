@@ -15,7 +15,7 @@ print_usage() {
   cat <<'EOF'
 git-tidy — return a repository to a clean baseline: delete branches,
 worktrees, and leftover folders whose work the default branch already
-contains, then sync the checkout to a fresh default branch.
+contains or a closed pull request keeps, then sync the checkout to a fresh default branch.
 
 Usage: git tidy [-i|--interactive] [--offline] [DIR...]
 
@@ -40,7 +40,10 @@ merges), merging it would leave that tree unchanged (rebase merges;
 needs git >= 2.38), or a merged GitHub PR's or GitLab MR's history
 contains its tip (needs the gh CLI and a github.com origin, or the glab
 CLI and a gitlab.com origin, logged in). A tip an open PR or MR heads
-is never redundant. A later revert on the default branch does not keep
+is never redundant. A branch whose tip heads a GitHub PR into the
+default branch that was closed unmerged is redundant too, unless open
+PRs build on it: its work was abandoned, and GitHub keeps the PR's
+commits after the branch is gone. A later revert on the default branch does not keep
 a branch: its work landed when it was merged, and a squash commit keeps
 it recoverable. Everything else is left alone: branches with unmerged
 work (reported when their upstream is gone, with the open PR or MR the
@@ -901,6 +904,11 @@ branch_patch_match() {
 #                                   merged, or anything else for neither
 #   <forge>_head_contains TIP HEAD  commit TIP is in the history of HEAD,
 #                                   which may be a PR head no local ref holds
+#   <forge>_abandoned_pr OID        sets abandoned_pr_url to a PR into the
+#                                   default branch headed by commit OID that
+#                                   was closed unmerged, whose commits the
+#                                   forge keeps for good, and on whose branch
+#                                   no open PR builds; returns 1 for none
 # They address origin's project as $forge_project, from origin's own URL:
 # the CLIs infer a project from the repository's remotes, not origin alone.
 
@@ -956,6 +964,37 @@ github_head_contains() {
           --jq .status 2>/dev/null || true)" == "ahead" ]]
 }
 
+# GitHub's commit lookup leaves out PRs closed unmerged, so they are found
+# through the refs it keeps for every PR's head, which also proves that the
+# commits outlive the branch. The base must be the default branch because
+# GitHub itself can close a PR whose base branch is deleted.
+github_pull_heads=""
+github_pull_heads_read=0
+github_abandoned_pr() {
+  local tip="$1" oid ref number pr url state merged_at base head open_children
+  abandoned_pr_url=""
+  if (( ! github_pull_heads_read )); then
+    github_pull_heads="$(git ls-remote origin 'refs/pull/*/head' 2>/dev/null)" || github_pull_heads=""
+    github_pull_heads_read=1
+  fi
+  while IFS=$'\t' read -r oid ref; do
+    [[ "$oid" == "$tip" ]] || continue
+    number="${ref#refs/pull/}"
+    number="${number%/head}"
+    pr="$(gh api --hostname github.com "repos/$forge_project/pulls/$number" \
+            --jq '[.html_url, .state, (.merged_at // ""), .base.ref, .head.ref] | join("\u001f")' \
+            2>/dev/null)" || continue
+    IFS=$'\x1f' read -r url state merged_at base head <<<"$pr"
+    [[ "$state" == "closed" && -z "$merged_at" && "$base" == "$default_branch" && -n "$head" ]] || continue
+    open_children="$(gh api --hostname github.com --method GET "repos/$forge_project/pulls" \
+                       -f state=open -f base="$head" --jq length 2>/dev/null)" || continue
+    [[ "$open_children" == "0" ]] || continue
+    abandoned_pr_url="$url"
+    return 0
+  done <<<"$github_pull_heads"
+  return 1
+}
+
 gitlab_logged_in() {
   command -v glab >/dev/null 2>&1 && glab auth status --hostname gitlab.com >/dev/null 2>&1
 }
@@ -969,6 +1008,11 @@ gitlab_head_contains() {
   [[ "$(glab api --hostname gitlab.com \
           "projects/${forge_project//\//%2F}/repository/merge_base?refs[]=$1&refs[]=$2" \
           --jq .id 2>/dev/null || true)" == "$1" ]]
+}
+# GitLab drops a closed MR's head ref after a while, so none vouches for
+# commits whose branch is gone.
+gitlab_abandoned_pr() {
+  return 1
 }
 
 # The forge's PRs associated with ref $1's tip, as <forge>_tip_prs lists
@@ -1064,8 +1108,33 @@ forge_merged_pr() {
   branch_redundant_via="merged as $url"
 }
 
-# Does the default branch already contain all work on ref $1? True when the
-# tip is reachable from $merge_target (merged, or never started), when the
+# Does a PR closed unmerged account for ref $1's tip? On a match, sets
+# branch_redundant_via to a citation and branch_abandoned to 1, and returns
+# 0. The tip must be the PR's head exactly: anything committed since is work
+# the PR does not hold. Memoized per tip OID.
+abandoned_memo=$'\n'
+forge_abandoned_pr() {
+  local ref="$1" rest
+  # An open PR on the same tip means the work goes on.
+  forge_tip_prs "$ref" || return 1
+  if forge_open_pr "$ref"; then
+    return 1
+  fi
+  if [[ "$abandoned_memo" == *$'\n'"$tip_oid="* ]]; then
+    rest="${abandoned_memo#*$'\n'"$tip_oid="}"
+    abandoned_pr_url="${rest%%$'\n'*}"
+  else
+    "${lookup_forge}_abandoned_pr" "$tip_oid" || abandoned_pr_url=""
+    abandoned_memo="$abandoned_memo$tip_oid=$abandoned_pr_url"$'\n'
+  fi
+  [[ -n "$abandoned_pr_url" ]] || return 1
+  branch_abandoned=1
+  branch_redundant_via="closed unmerged: $abandoned_pr_url"
+}
+
+# Is ref $1 no longer needed? True when the default branch already contains
+# all its work, or, failing that, when a PR closed unmerged holds it (see
+# above). The default branch contains it when the tip is reachable from $merge_target (merged, or never started), when the
 # branch's patch landed there as a commit (squash-merged), or when merging it
 # would leave $merge_target's tree unchanged (rebase-merged). Evidence other
 # than ancestry is checked against open PRs first — a tip one heads is live
@@ -1074,6 +1143,7 @@ forge_merged_pr() {
 branch_redundant() {
   local ref="$1" merged_tree
   branch_redundant_via=""
+  branch_abandoned=0
   if git merge-base --is-ancestor "$ref" "$merge_target" 2>/dev/null; then
     return 0
   fi
@@ -1093,7 +1163,7 @@ branch_redundant() {
       return 0
     fi
   fi
-  forge_merged_pr "$ref"
+  forge_merged_pr "$ref" || forge_abandoned_pr "$ref"
 }
 
 # --- redundant remote branches ------------------------------------------------
@@ -1148,12 +1218,18 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     if [[ "$name" == "HEAD" || "$name" == "$default_branch" ]]; then
       continue
     fi
-    if [[ "$remote_scope" == "tracked" && "$tracked_upstreams" != *$'\n'"origin/$name"$'\n'* ]]; then
+    tracked=0
+    [[ "$tracked_upstreams" == *$'\n'"origin/$name"$'\n'* ]] && tracked=1
+    if [[ "$remote_scope" == "tracked" ]] && (( ! tracked )); then
       continue
     fi
     push_probe_branch="$name"
     if ! branch_redundant "$remote_ref"; then
       [[ "$push_access" == "no" ]] && break
+      continue
+    fi
+    # Unmerged work no local branch tracks is likely someone else's to drop.
+    if (( branch_abandoned && ! tracked )); then
       continue
     fi
     via="$branch_redundant_via"
@@ -1196,12 +1272,16 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     if [[ "$remote_decision" == "prompt" ]]; then
-      ask_batch "delete" "${redundant_remote[@]/#/origin/}"
+      to_ask=()
+      for i in "${!redundant_remote[@]}"; do
+        to_ask+=("origin/${redundant_remote[$i]}${redundant_remote_via[$i]:+ (${redundant_remote_via[$i]})}")
+      done
+      ask_batch "delete" "${to_ask[@]}"
     fi
     for i in "${!redundant_remote[@]}"; do
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
-      if ! should_act "$remote_decision" "  delete origin/$name?"; then
+      if ! should_act "$remote_decision" "  delete origin/$name${via:+ ($via)}?"; then
         declined "  skipped origin/$name"
         continue
       fi
@@ -1299,7 +1379,9 @@ if [[ -n "$merge_target" ]]; then
     local_plan=()
     local_changed=()
     to_ask=()
-    for branch in "${redundant_local[@]}"; do
+    for i in "${!redundant_local[@]}"; do
+      branch="${redundant_local[$i]}"
+      via="${redundant_local_via[$i]}"
       wt="$(worktree_for "$branch")"
       plan="plain"
       ask=0
@@ -1351,7 +1433,7 @@ if [[ -n "$merge_target" ]]; then
       local_wt+=("$wt")
       local_plan+=("$plan")
       local_changed+=("$changed_example")
-      (( ask )) && to_ask+=("$to_ask_item")
+      (( ask )) && to_ask+=("$to_ask_item${via:+ ($via)}")
     done
     if [[ "$local_decision" == "prompt" || "$worktree_decision" == "prompt" ]]; then
       ask_batch "clean up" ${to_ask[@]+"${to_ask[@]}"}
@@ -1384,7 +1466,7 @@ if [[ -n "$merge_target" ]]; then
           ;;
         main)
           announce_unless_declined "$local_decision" "$branch"
-          if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch?"; then
+          if ! should_act "$local_decision" "    switch $wt to $default_branch and delete branch $branch${via:+ ($via)}?"; then
             declined "    skipped"
             continue
           fi
@@ -1423,7 +1505,7 @@ if [[ -n "$merge_target" ]]; then
         secondary)
           # Remove the worktree (its own decision), then the branch.
           announce_unless_declined "$worktree_decision" "$branch"
-          if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch)?"; then
+          if ! should_act "$worktree_decision" "    remove worktree $wt (branch $branch${via:+; $via})?"; then
             declined "    skipped (worktree kept)"
             continue
           fi
@@ -1441,7 +1523,7 @@ if [[ -n "$merge_target" ]]; then
         continue
       fi
       announce_unless_declined "$local_decision" "$branch"
-      if ! should_act "$local_decision" "    delete branch $branch?"; then
+      if ! should_act "$local_decision" "    delete branch $branch${via:+ ($via)}?"; then
         declined "    skipped"
         continue
       fi
