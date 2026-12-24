@@ -15,8 +15,8 @@ print_usage() {
   cat <<'EOF'
 git-tidy — return a repository to a clean baseline: delete branches,
 worktrees, and leftover folders whose work the default branch already
-contains or a closed pull request keeps, then sync the checkout to a
-fresh default branch.
+contains, or that a closed pull request keeps, then sync the checkout
+to a fresh default branch.
 
 Usage: git tidy [-i|--interactive] [--offline] [DIR...]
 
@@ -43,10 +43,13 @@ contains its tip (needs the gh CLI and a github.com origin, or the glab
 CLI and a gitlab.com origin, logged in). A tip an open PR or MR heads
 is never redundant. A later revert on the default branch does not keep
 a branch: its work landed when it was merged, and a squash commit keeps
-it recoverable. A branch is also redundant when its tip heads a GitHub
-PR into the default branch that was closed unmerged, unless an open PR
-builds on it: the work was dropped, and GitHub keeps the PR's commits
-(git fetch origin pull/<number>/head:<branch> brings them back).
+it recoverable.
+
+A local branch whose tip heads a GitHub PR into the default branch that
+was closed unmerged goes the same way, with its worktree: the work was
+dropped, and GitHub keeps the PR's commits (git fetch origin
+pull/<number>/head:<branch> brings them back). Its branch on origin
+stays, since tidy can't tell who else still uses it.
 
 Everything else is left alone: branches with unmerged work (reported
 when their upstream is gone, with the open PR or MR the tip heads, if
@@ -909,9 +912,8 @@ branch_patch_match() {
 #                                   which may be a PR head no local ref holds
 #   <forge>_abandoned_pr OID        sets abandoned_pr_url to a PR into the
 #                                   default branch headed by commit OID that
-#                                   was closed unmerged, whose commits the
-#                                   forge keeps for good, and on whose branch
-#                                   no open PR builds; returns 1 for none
+#                                   was closed unmerged and whose commits the
+#                                   forge keeps for good; returns 1 for none
 # They address origin's project as $forge_project, from origin's own URL:
 # the CLIs infer a project from the repository's remotes, not origin alone.
 
@@ -970,11 +972,11 @@ github_head_contains() {
 # GitHub's commit lookup leaves out PRs closed unmerged, so they are found
 # through the refs it keeps for every PR's head, which also proves that the
 # commits outlive the branch. The base must be the default branch because
-# GitHub itself can close a PR whose base branch is deleted.
+# GitHub itself may close a PR whose base branch is deleted.
 github_pull_heads=""
 github_pull_heads_read=0
 github_abandoned_pr() {
-  local tip="$1" oid ref number pr url state merged_at base head open_children
+  local tip="$1" oid ref number pr url state merged_at base
   abandoned_pr_url=""
   if (( ! github_pull_heads_read )); then
     github_pull_heads="$(git ls-remote origin 'refs/pull/*/head' 2>/dev/null)" || github_pull_heads=""
@@ -985,13 +987,10 @@ github_abandoned_pr() {
     number="${ref#refs/pull/}"
     number="${number%/head}"
     pr="$(gh api --hostname github.com "repos/$forge_project/pulls/$number" \
-            --jq '[.html_url, .state, (.merged_at // ""), .base.ref, .head.ref] | join("\u001f")' \
+            --jq '[.html_url, .state, (.merged_at // ""), .base.ref] | join("\u001f")' \
             2>/dev/null)" || continue
-    IFS=$'\x1f' read -r url state merged_at base head <<<"$pr"
-    [[ "$state" == "closed" && -z "$merged_at" && "$base" == "$default_branch" && -n "$head" ]] || continue
-    open_children="$(gh api --hostname github.com --method GET "repos/$forge_project/pulls" \
-                       -f state=open -f base="$head" --jq length 2>/dev/null)" || continue
-    [[ "$open_children" == "0" ]] || continue
+    IFS=$'\x1f' read -r url state merged_at base <<<"$pr"
+    [[ "$state" == "closed" && -z "$merged_at" && "$base" == "$default_branch" ]] || continue
     abandoned_pr_url="$url"
     return 0
   done <<<"$github_pull_heads"
@@ -1113,42 +1112,29 @@ forge_merged_pr() {
 }
 
 # Does a PR closed unmerged account for ref $1's tip? On a match, sets
-# branch_redundant_via to a citation and branch_abandoned to 1, and returns
-# 0. The tip must be the PR's head exactly: anything committed since is work
-# the PR does not hold. Memoized per tip OID.
-abandoned_memo=$'\n'
+# branch_redundant_via to a citation and returns 0. The tip must be the PR's
+# head exactly: anything committed since is work the PR does not hold. An
+# open PR on the same tip means the work goes on.
 forge_abandoned_pr() {
-  local ref="$1" rest
-  # An open PR on the same tip means the work goes on.
+  local ref="$1"
   forge_tip_prs "$ref" || return 1
   if forge_open_pr "$ref"; then
     return 1
   fi
-  if [[ "$abandoned_memo" == *$'\n'"$tip_oid="* ]]; then
-    rest="${abandoned_memo#*$'\n'"$tip_oid="}"
-    abandoned_pr_url="${rest%%$'\n'*}"
-  else
-    "${lookup_forge}_abandoned_pr" "$tip_oid" || abandoned_pr_url=""
-    abandoned_memo="$abandoned_memo$tip_oid=$abandoned_pr_url"$'\n'
-  fi
-  [[ -n "$abandoned_pr_url" ]] || return 1
-  branch_abandoned=1
+  "${lookup_forge}_abandoned_pr" "$tip_oid" || return 1
   branch_redundant_via="closed unmerged: $abandoned_pr_url"
 }
 
-# Is ref $1 no longer needed? True when the default branch already contains
-# all its work, or, failing that, when a PR closed unmerged holds it (see
-# above). The default branch contains it when the tip is reachable from
-# $merge_target (merged, or never started), when the branch's patch landed
-# there as a commit (squash-merged), or when merging it would leave
-# $merge_target's tree unchanged (rebase-merged). Evidence other than
-# ancestry is checked against open PRs first — a tip one heads is live work —
-# and only when no offline evidence holds is a merged PR asked (see above),
-# which is how a squash edited at merge time is accounted for.
+# Does the default branch already contain all work on ref $1? True when the
+# tip is reachable from $merge_target (merged, or never started), when the
+# branch's patch landed there as a commit (squash-merged), or when merging it
+# would leave $merge_target's tree unchanged (rebase-merged). Evidence other
+# than ancestry is checked against open PRs first — a tip one heads is live
+# work — and only when no offline evidence holds is a merged PR asked
+# (see above), which is how a squash edited at merge time is accounted for.
 branch_redundant() {
   local ref="$1" merged_tree
   branch_redundant_via=""
-  branch_abandoned=0
   if git merge-base --is-ancestor "$ref" "$merge_target" 2>/dev/null; then
     return 0
   fi
@@ -1168,7 +1154,7 @@ branch_redundant() {
       return 0
     fi
   fi
-  forge_merged_pr "$ref" || forge_abandoned_pr "$ref"
+  forge_merged_pr "$ref"
 }
 
 # --- redundant remote branches ------------------------------------------------
@@ -1223,18 +1209,12 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
     if [[ "$name" == "HEAD" || "$name" == "$default_branch" ]]; then
       continue
     fi
-    tracked=0
-    [[ "$tracked_upstreams" == *$'\n'"origin/$name"$'\n'* ]] && tracked=1
-    if [[ "$remote_scope" == "tracked" ]] && (( ! tracked )); then
+    if [[ "$remote_scope" == "tracked" && "$tracked_upstreams" != *$'\n'"origin/$name"$'\n'* ]]; then
       continue
     fi
     push_probe_branch="$name"
     if ! branch_redundant "$remote_ref"; then
       [[ "$push_access" == "no" ]] && break
-      continue
-    fi
-    # Unmerged work no local branch tracks is likely someone else's to drop.
-    if (( branch_abandoned && ! tracked )); then
       continue
     fi
     via="$branch_redundant_via"
@@ -1277,16 +1257,12 @@ elif [[ "$merge_target" == refs/remotes/origin/* ]]; then
   elif (( ${#redundant_remote[@]} > 0 )); then
     heading "cleaning ${#redundant_remote[@]} redundant remote branch(es)"
     if [[ "$remote_decision" == "prompt" ]]; then
-      to_ask=()
-      for i in "${!redundant_remote[@]}"; do
-        to_ask+=("origin/${redundant_remote[$i]}${redundant_remote_via[$i]:+ (${redundant_remote_via[$i]})}")
-      done
-      ask_batch "delete" "${to_ask[@]}"
+      ask_batch "delete" "${redundant_remote[@]/#/origin/}"
     fi
     for i in "${!redundant_remote[@]}"; do
       name="${redundant_remote[$i]}"
       via="${redundant_remote_via[$i]}"
-      if ! should_act "$remote_decision" "  delete origin/$name${via:+ ($via)}?"; then
+      if ! should_act "$remote_decision" "  delete origin/$name?"; then
         declined "  skipped origin/$name"
         continue
       fi
@@ -1353,7 +1329,9 @@ if [[ -n "$merge_target" ]]; then
     if [[ "$name" == "$default_branch" ]]; then
       continue
     fi
-    if branch_redundant "refs/heads/$name"; then
+    # A dropped PR clears only this clone's copy: nothing here can tell who
+    # else still uses the branch on origin.
+    if branch_redundant "refs/heads/$name" || forge_abandoned_pr "refs/heads/$name"; then
       redundant_local+=("$name")
       redundant_local_via+=("$branch_redundant_via")
     elif [[ "$track" == "[gone]" ]]; then

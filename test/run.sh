@@ -1078,12 +1078,10 @@ git -C "$abn" config url."$sandbox/abn-origin.git".insteadOf https://github.com/
 #   gone       closed, and its branch on origin already deleted
 #   ahead      closed, with a commit made since
 #   on-stack   closed, but into another branch than the default
-#   parent     closed, but an open PR builds on it
 #   same-tip   closed, but an open PR has the same head
-#   unanswered closed, but the lookup of PRs building on it fails
-#   theirs     closed; no local branch tracks it
+#   unanswered closed, but the lookup of the PR fails
 abn_number=100
-for name in dropped dirty gone ahead on-stack parent same-tip unanswered theirs; do
+for name in dropped dirty gone ahead on-stack same-tip unanswered; do
   abn_number=$((abn_number + 1))
   git -C "$abn" worktree add -q "$abn/.worktrees/$name" -b "$name" --no-track "origin/$branch"
   echo "$name" > "$abn/.worktrees/$name/abn-$name.txt"
@@ -1096,35 +1094,27 @@ git -C "$abn/.worktrees/ahead" add more.txt
 git -C "$abn/.worktrees/ahead" commit -qm more
 echo unsaved > "$abn/.worktrees/dirty/unsaved.txt"
 git -C "$abn" push -q origin --delete gone
-git -C "$abn" worktree remove "$abn/.worktrees/theirs"
-git -C "$abn" branch -qD theirs
-git -C "$abn" config tidy.remote.branchScope all
 same_tip_oid="$(git -C "$abn" rev-parse same-tip)"
 dropped_oid="$(git -C "$abn" rev-parse dropped)"
 
 # Fake gh, answering as after --jq: pulls/<n> with "url<US>state<US>merged
-# at<US>base<US>head", and pulls with the number of open PRs into base=<name>.
+# at<US>base".
 mkdir -p "$sandbox/abnstub"
 cat > "$sandbox/abnstub/gh" <<STUB
 #!/bin/sh
 [ "\$1" = "auth" ] && exit 0
-pr() { printf 'https://github.com/tidy-test/sandbox/pull/%s\037closed\037\037%s\037%s\n' "\$1" "\$2" "\$3"; }
+pr() { printf 'https://github.com/tidy-test/sandbox/pull/%s\037closed\037\037%s\n' "\$1" "\$2"; }
 for a in "\$@"; do
   case "\$a" in
     repos/tidy-test/sandbox/commits/$same_tip_oid/pulls)
       printf 'https://github.com/tidy-test/sandbox/pull/120\037%s\037open\n' $same_tip_oid ;;
-    repos/tidy-test/sandbox/pulls/101) pr 101 $branch dropped ;;
-    repos/tidy-test/sandbox/pulls/102) pr 102 $branch dirty ;;
-    repos/tidy-test/sandbox/pulls/103) pr 103 $branch gone ;;
-    repos/tidy-test/sandbox/pulls/104) pr 104 $branch ahead ;;
-    repos/tidy-test/sandbox/pulls/105) pr 105 parent on-stack ;;
-    repos/tidy-test/sandbox/pulls/106) pr 106 $branch parent ;;
-    repos/tidy-test/sandbox/pulls/107) pr 107 $branch same-tip ;;
-    repos/tidy-test/sandbox/pulls/108) pr 108 $branch unanswered ;;
-    repos/tidy-test/sandbox/pulls/109) pr 109 $branch theirs ;;
-    base=parent) echo 1 ;;
-    base=unanswered) exit 1 ;;
-    base=*) echo 0 ;;
+    repos/tidy-test/sandbox/pulls/101) pr 101 $branch ;;
+    repos/tidy-test/sandbox/pulls/102) pr 102 $branch ;;
+    repos/tidy-test/sandbox/pulls/103) pr 103 $branch ;;
+    repos/tidy-test/sandbox/pulls/104) pr 104 $branch ;;
+    repos/tidy-test/sandbox/pulls/105) pr 105 other ;;
+    repos/tidy-test/sandbox/pulls/106) pr 106 $branch ;;
+    repos/tidy-test/sandbox/pulls/107) exit 1 ;;
   esac
 done
 STUB
@@ -1134,9 +1124,6 @@ abn_status=0
 out_abn="$( (cd "$abn" && PATH="$sandbox/abnstub:$PATH" run_tidy) 2>&1 )" || abn_status=$?
 abn_heads="$(git ls-remote --heads "$sandbox/abn-origin.git")"
 assert "tidy exits 0 with closed PRs" test "$abn_status" -eq 0
-assert "closed PR's remote branch deleted with citation" \
-  quiet grep -F "deleted origin/dropped (closed unmerged: https://github.com/tidy-test/sandbox/pull/101)" <<<"$out_abn"
-assert_not "  … gone from origin" quiet grep "refs/heads/dropped$" <<<"$abn_heads"
 assert "closed PR's local branch deleted with citation" \
   quiet grep -F "deleted branch (closed unmerged: https://github.com/tidy-test/sandbox/pull/101)" <<<"$out_abn"
 assert_not "  … and its worktree removed" test -e "$abn/.worktrees/dropped"
@@ -1147,10 +1134,10 @@ assert_not "closed PR's branch deleted when its upstream is already gone" \
   quiet git -C "$abn" show-ref --verify refs/heads/gone
 assert "closed PR's worktree with uncommitted changes kept" \
   test -e "$abn/.worktrees/dirty/unsaved.txt"
-for name in dirty ahead on-stack parent same-tip unanswered; do
+for name in dirty ahead on-stack same-tip unanswered; do
   assert "closed PR's branch kept: $name" quiet git -C "$abn" show-ref --verify "refs/heads/$name"
 done
-for name in ahead on-stack parent same-tip unanswered theirs; do
+for name in dropped dirty ahead on-stack same-tip unanswered; do
   assert "closed PR's remote branch kept: $name" quiet grep "refs/heads/$name$" <<<"$abn_heads"
 done
 
