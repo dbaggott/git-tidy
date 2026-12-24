@@ -2,6 +2,11 @@
 
 <!-- releases below -->
 
+## 2.6.0 — 2026-12-24
+
+- `git tidy` now cleans up dropped work: a local branch whose tip is the head of a GitHub pull request into the default branch that was closed unmerged is removed with its worktree, and cited as `closed unmerged: <PR URL>`. It stays when anything was committed since, when an open pull request has the same head, and when its worktree has uncommitted changes. The branch on `origin` is left alone, and GitHub keeps the pull request's commits: `git fetch origin pull/<number>/head:<branch>` brings them back. Set `tidy.local.branches` and `tidy.local.worktrees` to `prompt` to be asked first.
+- Questions before a local branch or worktree is removed now say which pull request or commit makes it redundant.
+
 ## 2.5.1 — 2026-12-18
 
 - Accepting the upgrade offer, or running `git tidy --self-upgrade`, on a Homebrew install no longer has Homebrew ask for confirmation a second time.
