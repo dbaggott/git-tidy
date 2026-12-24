@@ -15,7 +15,8 @@ print_usage() {
   cat <<'EOF'
 git-tidy — return a repository to a clean baseline: delete branches,
 worktrees, and leftover folders whose work the default branch already
-contains or a closed pull request keeps, then sync the checkout to a fresh default branch.
+contains or a closed pull request keeps, then sync the checkout to a
+fresh default branch.
 
 Usage: git tidy [-i|--interactive] [--offline] [DIR...]
 
@@ -40,15 +41,17 @@ merges), merging it would leave that tree unchanged (rebase merges;
 needs git >= 2.38), or a merged GitHub PR's or GitLab MR's history
 contains its tip (needs the gh CLI and a github.com origin, or the glab
 CLI and a gitlab.com origin, logged in). A tip an open PR or MR heads
-is never redundant. A branch whose tip heads a GitHub PR into the
-default branch that was closed unmerged is redundant too, unless open
-PRs build on it: its work was abandoned, and GitHub keeps the PR's
-commits after the branch is gone. A later revert on the default branch does not keep
+is never redundant. A later revert on the default branch does not keep
 a branch: its work landed when it was merged, and a squash commit keeps
-it recoverable. Everything else is left alone: branches with unmerged
-work (reported when their upstream is gone, with the open PR or MR the
-tip heads, if any), worktrees with uncommitted changes, and folders
-holding unsaved files.
+it recoverable. A branch is also redundant when its tip heads a GitHub
+PR into the default branch that was closed unmerged, unless an open PR
+builds on it: the work was dropped, and GitHub keeps the PR's commits
+(git fetch origin pull/<number>/head:<branch> brings them back).
+
+Everything else is left alone: branches with unmerged work (reported
+when their upstream is gone, with the open PR or MR the tip heads, if
+any), worktrees with uncommitted changes, and folders holding unsaved
+files.
 
 Options:
   -i, --interactive   Ask before each destructive action. A section
@@ -1009,6 +1012,7 @@ gitlab_head_contains() {
           "projects/${forge_project//\//%2F}/repository/merge_base?refs[]=$1&refs[]=$2" \
           --jq .id 2>/dev/null || true)" == "$1" ]]
 }
+
 # GitLab drops a closed MR's head ref after a while, so none vouches for
 # commits whose branch is gone.
 gitlab_abandoned_pr() {
@@ -1134,12 +1138,13 @@ forge_abandoned_pr() {
 
 # Is ref $1 no longer needed? True when the default branch already contains
 # all its work, or, failing that, when a PR closed unmerged holds it (see
-# above). The default branch contains it when the tip is reachable from $merge_target (merged, or never started), when the
-# branch's patch landed there as a commit (squash-merged), or when merging it
-# would leave $merge_target's tree unchanged (rebase-merged). Evidence other
-# than ancestry is checked against open PRs first — a tip one heads is live
-# work — and only when no offline evidence holds is a merged PR asked
-# (see above), which is how a squash edited at merge time is accounted for.
+# above). The default branch contains it when the tip is reachable from
+# $merge_target (merged, or never started), when the branch's patch landed
+# there as a commit (squash-merged), or when merging it would leave
+# $merge_target's tree unchanged (rebase-merged). Evidence other than
+# ancestry is checked against open PRs first — a tip one heads is live work —
+# and only when no offline evidence holds is a merged PR asked (see above),
+# which is how a squash edited at merge time is accounted for.
 branch_redundant() {
   local ref="$1" merged_tree
   branch_redundant_via=""
